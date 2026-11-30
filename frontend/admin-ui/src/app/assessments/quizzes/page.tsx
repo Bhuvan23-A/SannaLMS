@@ -28,6 +28,17 @@ import {
   ChevronRight
 } from 'lucide-react';
 
+function safeParseOptions(raw: any): any[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const p = JSON.parse(raw);
+      if (Array.isArray(p)) return p;
+    } catch { }
+  }
+  return [];
+}
+
 export default function QuizzesPage() {
   const { isAdmin, isTrainer, role } = useRole();
   const { colleges, isSuperAdmin } = useColleges();
@@ -147,6 +158,8 @@ export default function QuizzesPage() {
       const colMap = {
         title: 0,
         type: 1,
+        difficulty: -1,
+        topic: -1,
         marks: 2,
         optA: 3,
         optB: 4,
@@ -159,21 +172,38 @@ export default function QuizzesPage() {
       let foundMarks = false;
       headerLine.forEach((rawCol, idx) => {
         const h = (rawCol || '').toLowerCase().trim();
-        if (h.includes('question') || h.includes('title')) colMap.title = idx;
-        else if (h.includes('type')) colMap.type = idx;
-        else if (h.includes('mark')) { colMap.marks = idx; foundMarks = true; }
-        else if (h.includes('option a') || h.includes('option 1') || h === 'opta' || h === 'opt 1') colMap.optA = idx;
-        else if (h.includes('option b') || h.includes('option 2') || h === 'optb' || h === 'opt 2') colMap.optB = idx;
-        else if (h.includes('option c') || h.includes('option 3') || h === 'optc' || h === 'opt 3') colMap.optC = idx;
-        else if (h.includes('option d') || h.includes('option 4') || h === 'optd' || h === 'opt 4') colMap.optD = idx;
-        else if (h.includes('correct') || h.includes('answer') || h.includes('key')) colMap.correct = idx;
-        else if (h.includes('explanation')) colMap.explanation = idx;
+        if (h.includes('type')) {
+          colMap.type = idx;
+        } else if (h.includes('diff')) {
+          colMap.difficulty = idx;
+        } else if (h.includes('topic') || h.includes('subject')) {
+          colMap.topic = idx;
+        } else if (h.includes('mark') || h.includes('point') || h.includes('score')) {
+          colMap.marks = idx;
+          foundMarks = true;
+        } else if (h.includes('option a') || h.includes('option 1') || h === 'opta' || h === 'opt 1' || h === 'opt a' || h === 'a') {
+          colMap.optA = idx;
+        } else if (h.includes('option b') || h.includes('option 2') || h === 'optb' || h === 'opt 2' || h === 'opt b' || h === 'b') {
+          colMap.optB = idx;
+        } else if (h.includes('option c') || h.includes('option 3') || h === 'optc' || h === 'opt 3' || h === 'opt c' || h === 'c') {
+          colMap.optC = idx;
+        } else if (h.includes('option d') || h.includes('option 4') || h === 'optd' || h === 'opt 4' || h === 'opt d' || h === 'd') {
+          colMap.optD = idx;
+        } else if (h.includes('correct') || h.includes('answer') || h.includes('key')) {
+          colMap.correct = idx;
+        } else if (h.includes('explanation') || h.includes('solution') || h.includes('rationale')) {
+          colMap.explanation = idx;
+        } else if (h.includes('question') || h.includes('title') || h.includes('text') || h.includes('problem') || h.includes('prompt')) {
+          colMap.title = idx;
+        }
       });
 
       // If header did not explicitly specify 'mark' and row has 10+ columns (Extended QB format)
       if (!foundMarks && headerLine.length >= 10) {
         colMap.title = 0;
         colMap.type = 1;
+        colMap.difficulty = 2;
+        colMap.topic = 3;
         colMap.marks = 4;
         colMap.optA = 5;
         colMap.optB = 6;
@@ -188,8 +218,9 @@ export default function QuizzesPage() {
         if (!cols[colMap.title]) continue;
 
         const qTitle = cols[colMap.title];
-        const qType = (cols[colMap.type] || 'MCQ').toUpperCase().includes('ESSAY') ? 'ESSAY' : 'MCQ';
-        const parsedMarks = colMap.marks >= 0 ? parseInt(cols[colMap.marks], 10) : 2;
+        const qType = (cols[colMap.type] || 'MCQ').toUpperCase().includes('ESSAY') ? 'ESSAY' : (cols[colMap.type] || '').toUpperCase().includes('COD') ? 'CODING' : 'MCQ';
+        const rawMark = colMap.marks >= 0 ? cols[colMap.marks] : '';
+        const parsedMarks = rawMark !== undefined && rawMark !== '' ? parseInt(String(rawMark).replace(/[^0-9]/g, ''), 10) : 2;
         const qMarks = !isNaN(parsedMarks) && parsedMarks > 0 ? parsedMarks : 2;
 
         let qOptions: any[] | undefined = undefined;
@@ -242,6 +273,7 @@ export default function QuizzesPage() {
 
         const created = await fetchApi('/api/v1/questions', { method: 'POST', body: JSON.stringify(payload) });
         if (created?.id) {
+          created.options = safeParseOptions(created.options || qOptions);
           newQuestionIds.push(created.id);
           newQuestionObjects.push(created);
         }
@@ -254,7 +286,8 @@ export default function QuizzesPage() {
       }));
 
       const allOptionA = newQuestionObjects.length > 5 && newQuestionObjects.every(q => {
-        const correct = (q.options || []).find((o: any) => o.isCorrect);
+        const opts = safeParseOptions(q.options);
+        const correct = opts.find((o: any) => o && o.isCorrect);
         return correct?.id === 1 || q.answer_key === '1';
       });
 
@@ -283,12 +316,11 @@ export default function QuizzesPage() {
       const marks = qn.marks || 1;
       let opts = ['', '', '', ''];
       let correct = qn.answer_key || '';
-      if (Array.isArray(qn.options)) {
-        qn.options.forEach((o: any, idx: number) => {
-          if (idx < 4) opts[idx] = `"${(o.text || '').replace(/"/g, '""')}"`;
-          if (o.isCorrect) correct = `Option ${String.fromCharCode(65 + idx)}`;
-        });
-      }
+      const optsArray = safeParseOptions(qn.options);
+      optsArray.forEach((o: any, idx: number) => {
+        if (idx < 4) opts[idx] = `"${(o.text || '').replace(/"/g, '""')}"`;
+        if (o.isCorrect) correct = `Option ${String.fromCharCode(65 + idx)}`;
+      });
       const explanation = `"${(qn.content || '').replace(/"/g, '""')}"`;
       csv += `${title},${type},${marks},${opts[0]},${opts[1]},${opts[2]},${opts[3]},${correct},${explanation}\n`;
     });
@@ -337,7 +369,10 @@ export default function QuizzesPage() {
         (isAdmin || isTrainer) ? fetchApi(`/api/v1/questions?course_id=${courseId}${subjectQ}${tenantQ}`) : Promise.resolve([])
       ]);
       setQuizzes(qData || []);
-      setQuestions(qnData || []);
+      setQuestions((Array.isArray(qnData) ? qnData : []).map((q: any) => ({
+        ...q,
+        options: safeParseOptions(q.options)
+      })));
     } catch { } finally { setLoading(false); }
   };
 
@@ -631,17 +666,23 @@ Sl.no,Candidate ID,Candidate Name,Candidate Email,Group,Unique ID,Assessment Sta
                   <img src={q.image_url} alt="Question diagram" style={{ maxWidth: '100%', maxHeight: '260px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.1)' }} />
                 </div>
               )}
-              {q?.type === 'MCQ' && q?.options && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {(q.options as any[]).map((opt: any) => (
-                    <label key={opt.id} style={{ display: 'flex', gap: '10px', cursor: 'pointer', padding: '10px', background: answers[qq.question_id] === opt.id ? 'rgba(99,102,241,0.15)' : 'rgba(0,0,0,0.2)', borderRadius: '8px', border: answers[qq.question_id] === opt.id ? '1px solid var(--accent-color)' : '1px solid transparent' }}>
-                      <input type="radio" name={qq.question_id} value={opt.id}
-                        checked={answers[qq.question_id] === opt.id}
-                        onChange={() => setAnswers({ ...answers, [qq.question_id]: opt.id })} />
-                      {opt.text}
-                    </label>
-                  ))}
-                </div>
+              {q?.type === 'MCQ' && (
+                (() => {
+                  const opts = safeParseOptions(q?.options);
+                  if (opts.length === 0) return null;
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {opts.map((opt: any) => (
+                        <label key={opt.id} style={{ display: 'flex', gap: '10px', cursor: 'pointer', padding: '10px', background: answers[qq.question_id] === opt.id ? 'rgba(99,102,241,0.15)' : 'rgba(0,0,0,0.2)', borderRadius: '8px', border: answers[qq.question_id] === opt.id ? '1px solid var(--accent-color)' : '1px solid transparent' }}>
+                          <input type="radio" name={qq.question_id} value={opt.id}
+                            checked={answers[qq.question_id] === opt.id}
+                            onChange={() => setAnswers({ ...answers, [qq.question_id]: opt.id })} />
+                          {opt.text}
+                        </label>
+                      ))}
+                    </div>
+                  );
+                })()
               )}
               {(q?.type === 'ESSAY' || q?.type === 'CODING') && (
                 <textarea className="input-field" rows={5} placeholder={q.type === 'CODING' ? 'Write your code here...' : 'Write your essay answer...'}
@@ -1159,7 +1200,7 @@ Sl.no,Candidate ID,Candidate Name,Candidate Email,Group,Unique ID,Assessment Sta
                                 {submissionsQuestions.map((qq: any, qIdx: number) => {
                                   const rawAns = sub.answers?.[qq.question_id] ?? sub.answers?.[String(qIdx)];
                                   const ansStr = rawAns !== undefined && rawAns !== null ? String(rawAns) : '';
-                                  const opts = Array.isArray(qq.options) ? qq.options : [];
+                                  const opts = safeParseOptions(qq.options);
                                   let ansText = ansStr;
                                   if (opts.length > 0 && ansStr) {
                                     const match = opts.find((o: any) => String(o?.id) === ansStr || String(o) === ansStr);

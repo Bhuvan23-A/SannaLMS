@@ -5,6 +5,17 @@ import { fetchApi } from '@/lib/api';
 import { useRole } from '@/hooks/useRole';
 import Link from 'next/link';
 
+function safeParseOptions(raw: any): any[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const p = JSON.parse(raw);
+      if (Array.isArray(p)) return p;
+    } catch { }
+  }
+  return [];
+}
+
 export default function QuestionsPage() {
   const { isAdmin, isTrainer, role } = useRole();
   const isSuperAdmin = role === 'SUPER_ADMIN';
@@ -87,12 +98,11 @@ export default function QuestionsPage() {
       const marks = qn.marks || 1;
       let opts = ['', '', '', ''];
       let correct = qn.answer_key || '';
-      if (Array.isArray(qn.options)) {
-        qn.options.forEach((o: any, idx: number) => {
-          if (idx < 4) opts[idx] = `"${(o.text || '').replace(/"/g, '""')}"`;
-          if (o.isCorrect) correct = `Option ${String.fromCharCode(65 + idx)}`;
-        });
-      }
+      const optsArray = safeParseOptions(qn.options);
+      optsArray.forEach((o: any, idx: number) => {
+        if (idx < 4) opts[idx] = `"${(o.text || '').replace(/"/g, '""')}"`;
+        if (o.isCorrect) correct = `Option ${String.fromCharCode(65 + idx)}`;
+      });
       const explanation = `"${(qn.content || '').replace(/"/g, '""')}"`;
       csv += `${title},${type},${marks},${opts[0]},${opts[1]},${opts[2]},${opts[3]},${correct},${explanation}\n`;
     });
@@ -164,17 +174,30 @@ export default function QuestionsPage() {
       let foundMarks = false;
       headerLine.forEach((rawCol, idx) => {
         const h = (rawCol || '').toLowerCase().trim();
-        if (h.includes('question') || h.includes('title')) colMap.title = idx;
-        else if (h.includes('type')) colMap.type = idx;
-        else if (h.includes('diff')) colMap.difficulty = idx;
-        else if (h.includes('topic') || h.includes('subject')) colMap.topic = idx;
-        else if (h.includes('mark')) { colMap.marks = idx; foundMarks = true; }
-        else if (h.includes('option a') || h.includes('option 1') || h === 'opta' || h === 'opt 1') colMap.optA = idx;
-        else if (h.includes('option b') || h.includes('option 2') || h === 'optb' || h === 'opt 2') colMap.optB = idx;
-        else if (h.includes('option c') || h.includes('option 3') || h === 'optc' || h === 'opt 3') colMap.optC = idx;
-        else if (h.includes('option d') || h.includes('option 4') || h === 'optd' || h === 'opt 4') colMap.optD = idx;
-        else if (h.includes('correct') || h.includes('answer') || h.includes('key')) colMap.correct = idx;
-        else if (h.includes('explanation')) colMap.explanation = idx;
+        if (h.includes('type')) {
+          colMap.type = idx;
+        } else if (h.includes('diff')) {
+          colMap.difficulty = idx;
+        } else if (h.includes('topic') || h.includes('subject')) {
+          colMap.topic = idx;
+        } else if (h.includes('mark') || h.includes('point') || h.includes('score')) {
+          colMap.marks = idx;
+          foundMarks = true;
+        } else if (h.includes('option a') || h.includes('option 1') || h === 'opta' || h === 'opt 1' || h === 'opt a' || h === 'a') {
+          colMap.optA = idx;
+        } else if (h.includes('option b') || h.includes('option 2') || h === 'optb' || h === 'opt 2' || h === 'opt b' || h === 'b') {
+          colMap.optB = idx;
+        } else if (h.includes('option c') || h.includes('option 3') || h === 'optc' || h === 'opt 3' || h === 'opt c' || h === 'c') {
+          colMap.optC = idx;
+        } else if (h.includes('option d') || h.includes('option 4') || h === 'optd' || h === 'opt 4' || h === 'opt d' || h === 'd') {
+          colMap.optD = idx;
+        } else if (h.includes('correct') || h.includes('answer') || h.includes('key')) {
+          colMap.correct = idx;
+        } else if (h.includes('explanation') || h.includes('solution') || h.includes('rationale')) {
+          colMap.explanation = idx;
+        } else if (h.includes('question') || h.includes('title') || h.includes('text') || h.includes('problem') || h.includes('prompt')) {
+          colMap.title = idx;
+        }
       });
 
       // If header did not explicitly specify 'mark' and row has 10+ columns (Extended QB format)
@@ -201,7 +224,8 @@ export default function QuestionsPage() {
         let qType = (cols[colMap.type] || 'MCQ').toUpperCase().includes('ESSAY') ? 'ESSAY' : (cols[colMap.type] || '').toUpperCase().includes('COD') ? 'CODING' : 'MCQ';
         let qDifficulty = colMap.difficulty >= 0 ? (cols[colMap.difficulty] || 'Medium') : 'Medium';
         let qTopic = colMap.topic >= 0 ? (cols[colMap.topic] || '') : '';
-        const parsedMarks = colMap.marks >= 0 ? parseInt(cols[colMap.marks], 10) : 2;
+        const rawMark = colMap.marks >= 0 ? cols[colMap.marks] : '';
+        const parsedMarks = rawMark !== undefined && rawMark !== '' ? parseInt(String(rawMark).replace(/[^0-9]/g, ''), 10) : 2;
         let qMarks = !isNaN(parsedMarks) && parsedMarks > 0 ? parsedMarks : 2;
         let optA = colMap.optA >= 0 ? (cols[colMap.optA] || '') : '';
         let optB = colMap.optB >= 0 ? (cols[colMap.optB] || '') : '';
@@ -367,7 +391,11 @@ export default function QuestionsPage() {
       if (semId) params.set('semester_id', semId);
       const qs = params.toString();
       const data = await fetchApi(`/api/v1/questions${qs ? `?${qs}` : ''}`);
-      setQuestions(data || []);
+      const normalized = (Array.isArray(data) ? data : []).map((q: any) => ({
+        ...q,
+        options: safeParseOptions(q.options)
+      }));
+      setQuestions(normalized);
     } catch { } finally { setLoading(false); }
   };
 
@@ -395,7 +423,8 @@ export default function QuestionsPage() {
   };
 
   const startEdit = (q: any) => {
-    const qOptions = Array.isArray(q.options) && q.options.length > 0 ? q.options : [
+    const parsedOptions = safeParseOptions(q.options);
+    const qOptions = parsedOptions.length > 0 ? parsedOptions : [
       { id: 1, text: '', isCorrect: false },
       { id: 2, text: '', isCorrect: false },
       { id: 3, text: '', isCorrect: false },
@@ -971,15 +1000,19 @@ export default function QuestionsPage() {
                               <img src={q.image_url} alt="Question diagram" style={{ maxWidth: '300px', maxHeight: '200px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.1)' }} />
                             </div>
                           )}
-                          {q.options && (
-                            <div style={{ marginTop: '10px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                              {(q.options as any[]).map((o: any) => (
-                                <span key={o.id} style={{ padding: '4px 10px', borderRadius: '4px', fontSize: '13px', background: o.isCorrect ? 'rgba(0,200,100,0.2)' : 'rgba(255,255,255,0.05)', border: o.isCorrect ? '1px solid #00c864' : '1px solid rgba(255,255,255,0.1)', color: o.isCorrect ? '#00c864' : 'inherit' }}>
-                                  {o.isCorrect ? ' ' : ''}{o.text}
-                                </span>
-                              ))}
-                            </div>
-                          )}
+                          {q.options && (() => {
+                            const opts = safeParseOptions(q.options);
+                            if (opts.length === 0) return null;
+                            return (
+                              <div style={{ marginTop: '10px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                {opts.map((o: any) => (
+                                  <span key={o.id} style={{ padding: '4px 10px', borderRadius: '4px', fontSize: '13px', background: o.isCorrect ? 'rgba(0,200,100,0.2)' : 'rgba(255,255,255,0.05)', border: o.isCorrect ? '1px solid #00c864' : '1px solid rgba(255,255,255,0.1)', color: o.isCorrect ? '#00c864' : 'inherit' }}>
+                                    {o.isCorrect ? ' ' : ''}{o.text}
+                                  </span>
+                                ))}
+                              </div>
+                            );
+                          })()}
                         </div>
                         <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
                           <button className="btn-secondary" style={{ padding: '4px 12px', fontSize: '13px' }} onClick={() => startEdit(q)}>Edit</button>

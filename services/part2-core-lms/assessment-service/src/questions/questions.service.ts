@@ -28,7 +28,11 @@ export class QuestionsService {
       // Prisma Json fields reject null — only set options when provided
       createData.options = typeof data.options === 'string' ? data.options : JSON.stringify(data.options);
     }
-    return this.prisma.question.create({ data: createData });
+    const created = await this.prisma.question.create({ data: createData });
+    return {
+      ...created,
+      options: typeof created.options === 'string' ? safeParse(created.options) : created.options
+    };
   }
 
   async updateQuestion(id: string, data: Record<string, any>, tenantId?: string) {
@@ -56,7 +60,11 @@ export class QuestionsService {
     if (data.options !== undefined) {
       updateData.options = typeof data.options === 'string' ? data.options : JSON.stringify(data.options);
     }
-    return this.prisma.question.update({ where: { id }, data: updateData });
+    const updated = await this.prisma.question.update({ where: { id }, data: updateData });
+    return {
+      ...updated,
+      options: typeof updated.options === 'string' ? safeParse(updated.options) : updated.options
+    };
   }
 
   async deleteQuestion(id: string, tenantId?: string) {
@@ -284,7 +292,7 @@ export class QuestionsService {
 function safeParse(value: string): any {
   try {
     const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed : [];
+    return parsed;
   } catch {
     return [];
   }
