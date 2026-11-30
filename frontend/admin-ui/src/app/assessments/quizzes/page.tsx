@@ -142,21 +142,69 @@ export default function QuizzesPage() {
       const newQuestionIds: string[] = [];
       const newQuestionObjects: any[] = [];
 
+      // Dynamically detect column mapping from headers (supports both 9-col and 11-col Question Bank formats)
+      const headerLine = parseCSVLine(lines[0]);
+      const colMap = {
+        title: 0,
+        type: 1,
+        marks: 2,
+        optA: 3,
+        optB: 4,
+        optC: 5,
+        optD: 6,
+        correct: 7,
+        explanation: 8
+      };
+
+      let foundMarks = false;
+      headerLine.forEach((rawCol, idx) => {
+        const h = (rawCol || '').toLowerCase().trim();
+        if (h.includes('question') || h.includes('title')) colMap.title = idx;
+        else if (h.includes('type')) colMap.type = idx;
+        else if (h.includes('mark')) { colMap.marks = idx; foundMarks = true; }
+        else if (h.includes('option a') || h.includes('option 1') || h === 'opta' || h === 'opt 1') colMap.optA = idx;
+        else if (h.includes('option b') || h.includes('option 2') || h === 'optb' || h === 'opt 2') colMap.optB = idx;
+        else if (h.includes('option c') || h.includes('option 3') || h === 'optc' || h === 'opt 3') colMap.optC = idx;
+        else if (h.includes('option d') || h.includes('option 4') || h === 'optd' || h === 'opt 4') colMap.optD = idx;
+        else if (h.includes('correct') || h.includes('answer') || h.includes('key')) colMap.correct = idx;
+        else if (h.includes('explanation')) colMap.explanation = idx;
+      });
+
+      // If header did not explicitly specify 'mark' and row has 10+ columns (Extended QB format)
+      if (!foundMarks && headerLine.length >= 10) {
+        colMap.title = 0;
+        colMap.type = 1;
+        colMap.marks = 4;
+        colMap.optA = 5;
+        colMap.optB = 6;
+        colMap.optC = 7;
+        colMap.optD = 8;
+        colMap.correct = 9;
+        colMap.explanation = 10;
+      }
+
       for (let i = 1; i < lines.length; i++) {
         const cols = parseCSVLine(lines[i]);
-        if (!cols[0]) continue;
+        if (!cols[colMap.title]) continue;
 
-        const qTitle = cols[0];
-        const qType = (cols[1] || 'MCQ').toUpperCase().includes('ESSAY') ? 'ESSAY' : 'MCQ';
-        const qMarks = parseInt(cols[2], 10) || 1;
+        const qTitle = cols[colMap.title];
+        const qType = (cols[colMap.type] || 'MCQ').toUpperCase().includes('ESSAY') ? 'ESSAY' : 'MCQ';
+        const parsedMarks = colMap.marks >= 0 ? parseInt(cols[colMap.marks], 10) : 2;
+        const qMarks = !isNaN(parsedMarks) && parsedMarks > 0 ? parsedMarks : 2;
 
         let qOptions: any[] | undefined = undefined;
         let answerKey: string | null = null;
 
         if (qType === 'MCQ') {
-          const optTexts = [cols[3], cols[4], cols[5], cols[6]].filter(Boolean);
+          const optTexts = [
+            colMap.optA >= 0 ? cols[colMap.optA] : '',
+            colMap.optB >= 0 ? cols[colMap.optB] : '',
+            colMap.optC >= 0 ? cols[colMap.optC] : '',
+            colMap.optD >= 0 ? cols[colMap.optD] : ''
+          ].filter(Boolean);
+
           if (optTexts.length > 0) {
-            const rawAns = (cols[7] || '').trim();
+            const rawAns = (colMap.correct >= 0 ? (cols[colMap.correct] || '') : '').trim();
             const upperAns = rawAns.toUpperCase();
             let correctIdx = 0;
 
@@ -180,9 +228,10 @@ export default function QuizzesPage() {
           }
         }
 
+        const expText = colMap.explanation >= 0 ? cols[colMap.explanation] : '';
         const payload: any = {
           title: qTitle,
-          content: cols[8] ? `${qTitle}\n\nExplanation: ${cols[8]}` : qTitle,
+          content: expText ? `${qTitle}\n\nExplanation: ${expText}` : qTitle,
           type: qType,
           marks: qMarks,
           answer_key: answerKey,

@@ -145,43 +145,70 @@ export default function QuestionsPage() {
         return result;
       };
 
-      const headerCols = parseCSVLine(lines[0]).map(h => h.toLowerCase());
-      const hasDifficulty = headerCols.some(h => h.includes('diff'));
-      const hasTopic = headerCols.some(h => h.includes('topic') || h.includes('subject'));
+      // Dynamically detect column mapping from headers (supports both 9-col and 11-col Question Bank formats)
+      const headerLine = parseCSVLine(lines[0]);
+      const colMap = {
+        title: 0,
+        type: 1,
+        difficulty: -1,
+        topic: -1,
+        marks: 2,
+        optA: 3,
+        optB: 4,
+        optC: 5,
+        optD: 6,
+        correct: 7,
+        explanation: 8
+      };
+
+      let foundMarks = false;
+      headerLine.forEach((rawCol, idx) => {
+        const h = (rawCol || '').toLowerCase().trim();
+        if (h.includes('question') || h.includes('title')) colMap.title = idx;
+        else if (h.includes('type')) colMap.type = idx;
+        else if (h.includes('diff')) colMap.difficulty = idx;
+        else if (h.includes('topic') || h.includes('subject')) colMap.topic = idx;
+        else if (h.includes('mark')) { colMap.marks = idx; foundMarks = true; }
+        else if (h.includes('option a') || h.includes('option 1') || h === 'opta' || h === 'opt 1') colMap.optA = idx;
+        else if (h.includes('option b') || h.includes('option 2') || h === 'optb' || h === 'opt 2') colMap.optB = idx;
+        else if (h.includes('option c') || h.includes('option 3') || h === 'optc' || h === 'opt 3') colMap.optC = idx;
+        else if (h.includes('option d') || h.includes('option 4') || h === 'optd' || h === 'opt 4') colMap.optD = idx;
+        else if (h.includes('correct') || h.includes('answer') || h.includes('key')) colMap.correct = idx;
+        else if (h.includes('explanation')) colMap.explanation = idx;
+      });
+
+      // If header did not explicitly specify 'mark' and row has 10+ columns (Extended QB format)
+      if (!foundMarks && headerLine.length >= 10) {
+        colMap.title = 0;
+        colMap.type = 1;
+        colMap.difficulty = 2;
+        colMap.topic = 3;
+        colMap.marks = 4;
+        colMap.optA = 5;
+        colMap.optB = 6;
+        colMap.optC = 7;
+        colMap.optD = 8;
+        colMap.correct = 9;
+        colMap.explanation = 10;
+      }
 
       // Skip header row
       for (let i = 1; i < lines.length; i++) {
         const cols = parseCSVLine(lines[i]);
-        if (!cols[0]) continue;
+        if (!cols[colMap.title]) continue;
 
-        let qTitle = cols[0];
-        let qType = (cols[1] || 'MCQ').toUpperCase().includes('ESSAY') ? 'ESSAY' : (cols[1] || '').toUpperCase().includes('COD') ? 'CODING' : 'MCQ';
-        let qDifficulty = 'Medium';
-        let qTopic = '';
-        let qMarks = 1;
-        let optA = '', optB = '', optC = '', optD = '';
-        let rawAns = '';
-        let explanation = '';
-
-        if (cols.length >= 10 && (hasDifficulty || hasTopic)) {
-          qDifficulty = cols[2] || 'Medium';
-          qTopic = cols[3] || '';
-          qMarks = parseInt(cols[4], 10) || 1;
-          optA = cols[5] || '';
-          optB = cols[6] || '';
-          optC = cols[7] || '';
-          optD = cols[8] || '';
-          rawAns = (cols[9] || '').toUpperCase();
-          explanation = cols[10] || '';
-        } else {
-          qMarks = parseInt(cols[2], 10) || 1;
-          optA = cols[3] || '';
-          optB = cols[4] || '';
-          optC = cols[5] || '';
-          optD = cols[6] || '';
-          rawAns = (cols[7] || '').toUpperCase();
-          explanation = cols[8] || '';
-        }
+        let qTitle = cols[colMap.title];
+        let qType = (cols[colMap.type] || 'MCQ').toUpperCase().includes('ESSAY') ? 'ESSAY' : (cols[colMap.type] || '').toUpperCase().includes('COD') ? 'CODING' : 'MCQ';
+        let qDifficulty = colMap.difficulty >= 0 ? (cols[colMap.difficulty] || 'Medium') : 'Medium';
+        let qTopic = colMap.topic >= 0 ? (cols[colMap.topic] || '') : '';
+        const parsedMarks = colMap.marks >= 0 ? parseInt(cols[colMap.marks], 10) : 2;
+        let qMarks = !isNaN(parsedMarks) && parsedMarks > 0 ? parsedMarks : 2;
+        let optA = colMap.optA >= 0 ? (cols[colMap.optA] || '') : '';
+        let optB = colMap.optB >= 0 ? (cols[colMap.optB] || '') : '';
+        let optC = colMap.optC >= 0 ? (cols[colMap.optC] || '') : '';
+        let optD = colMap.optD >= 0 ? (cols[colMap.optD] || '') : '';
+        let rawAns = colMap.correct >= 0 ? (cols[colMap.correct] || '') : '';
+        let explanation = colMap.explanation >= 0 ? (cols[colMap.explanation] || '') : '';
 
         let qOptions: any[] | undefined = undefined;
         let answerKey: string | null = null;
