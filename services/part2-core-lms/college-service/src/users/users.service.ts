@@ -364,17 +364,25 @@ export class UsersService {
     let userRoles = await this.prisma.extendedClient.userRole.findMany({
       where,
       include: { user: true },
+      orderBy: [{ user: { created_at: 'asc' } }, { created_at: 'asc' }],
     });
 
-    let users = userRoles.map((ur: any) => ({
-      id: ur.user.id,
-      email: ur.user.email,
-      first_name: ur.user.first_name,
-      last_name: ur.user.last_name,
-      role: ur.role,
-      college_id: ur.college_id,
-      tenant_id: ur.tenant_id || ur.user.tenant_id,
-    }));
+    let users = userRoles
+      .map((ur: any) => ({
+        id: ur.user.id,
+        email: ur.user.email,
+        first_name: ur.user.first_name,
+        last_name: ur.user.last_name,
+        role: ur.role,
+        college_id: ur.college_id,
+        tenant_id: ur.tenant_id || ur.user.tenant_id,
+        created_at: ur.user.created_at,
+      }))
+      .sort((a: any, b: any) => {
+        const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+        const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+        return ta - tb;
+      });
 
     // department/branch/year live on the Keycloak user attributes, so filter
     // them via the identity provider (best effort, skips users with no record).

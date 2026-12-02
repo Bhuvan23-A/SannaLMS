@@ -60,6 +60,68 @@ function csvCell(val: any): string {
   return `"${String(val ?? '').replace(/"/g, '""')}"`;
 }
 
+const VIOLATION_LABELS: Record<string, string> = {
+  tab_switch: 'Tab Switch',
+  window_blur: 'Window Lost Focus',
+  copy_attempt: 'Copy Attempt',
+  cut_attempt: 'Cut Attempt',
+  paste_attempt: 'Paste Attempt',
+  right_click_attempt: 'Right Click',
+  devtools_attempt: 'DevTools Attempt',
+  mobile_device_detected: 'Mobile Device Detected',
+  multiple_faces: 'Multiple Faces Detected',
+  no_face: 'No Face Detected',
+};
+
+function formatViolationEventLabel(eventType?: string): string {
+  const key = String(eventType || '').trim().toLowerCase();
+  if (!key) return 'Violation';
+  if (VIOLATION_LABELS[key]) return VIOLATION_LABELS[key];
+  return key
+    .split('_')
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+function formatViolationSummary(sub: any, events: any[] = []): { count: number; text: string; autoSubmitted: boolean } {
+  const list = Array.isArray(events) ? events : [];
+  const storedCount = Number(sub?.violation_count) || Number(sub?.proctoring?.violation_count) || 0;
+  const count = Math.max(storedCount, list.length);
+  const autoSubmitted = Boolean(sub?.auto_submitted || sub?.proctoring?.auto_submitted);
+
+  if (count === 0) {
+    return { count: 0, text: '0 Violations', autoSubmitted: false };
+  }
+
+  const countsByType = new Map<string, number>();
+  for (const ev of list) {
+    const label = formatViolationEventLabel(ev?.event_type);
+    countsByType.set(label, (countsByType.get(label) || 0) + 1);
+  }
+
+  let breakdown = '';
+  if (countsByType.size > 0) {
+    breakdown = Array.from(countsByType.entries())
+      .map(([label, n]) => `${n}x ${label}`)
+      .join(', ');
+  } else {
+    const lastEvt = sub?.proctoring?.last_violation?.event_type;
+    if (lastEvt) {
+      const label = formatViolationEventLabel(lastEvt);
+      breakdown = count === 1 ? `1x ${label}` : `Last: ${label}`;
+    }
+  }
+
+  const noun = count === 1 ? 'Violation' : 'Violations';
+  const suffix = autoSubmitted ? ' [Auto-Submitted]' : '';
+  const text = breakdown
+    ? `${count} ${noun} (${breakdown})${suffix}`
+    : `${count} ${noun}${suffix}`;
+
+  return { count, text, autoSubmitted };
+}
+
 export default function QuizzesPage() {
   const { isAdmin, isTrainer, role } = useRole();
   const { colleges, isSuperAdmin } = useColleges();
@@ -94,6 +156,7 @@ export default function QuizzesPage() {
   const [submissionsQuizId, setSubmissionsQuizId] = useState<string | null>(null);
   const [submissionsQuizDetail, setSubmissionsQuizDetail] = useState<any>(null);
   const [submissionsEnrolledIds, setSubmissionsEnrolledIds] = useState<string[]>([]);
+  const [submissionsViolations, setSubmissionsViolations] = useState<Record<string, any[]>>({});
   const [submissionsData, setSubmissionsData] = useState<any[]>([]);
   const [submissionsQuestions, setSubmissionsQuestions] = useState<any[]>([]);
   const [submissionsLoading, setSubmissionsLoading] = useState(false);
@@ -549,18 +612,66 @@ export default function QuizzesPage() {
     } catch { alert('Failed to delete online test'); }
   };
 
+  const getUserImportOrderMap = () => {
+    const sorted = [...users].sort((a: any, b: any) => {
+      const ta = a?.created_at ? new Date(a.created_at).getTime() : Number.MAX_SAFE_INTEGER;
+      const tb = b?.created_at ? new Date(b.created_at).getTime() : Number.MAX_SAFE_INTEGER;
+      return ta - tb;
+    });
+    const map = new Map<string, number>();
+    sorted.forEach((u: any, idx: number) => {
+      if (u?.id && !map.has(u.id)) map.set(u.id, idx);
+    });
+    return map;
+  };
+
   const getAttendanceBreakdown = (quizItem: any) => {
     const activeQuizMeta = (submissionsQuizDetail?.id === quizItem?.id ? submissionsQuizDetail : quizItem) || quizItem;
     const target = parseAssignedTarget(activeQuizMeta?.assigned_to);
     const assignedIds = target.type === 'INDIVIDUALS'
       ? target.user_ids
       : Array.from(new Set(submissionsEnrolledIds.filter(Boolean)));
-    const submittedUserSet = new Set((submissionsData || []).map((s: any) => s.user_id).filter(Boolean));
-    const absentIds = assignedIds.filter((uid: string) => !submittedUserSet.has(uid));
+
+    const subByUser = new Map<string, any>();
+    (submissionsData || []).forEach((s: any) => {
+      if (s?.user_id && !subByUser.has(s.user_id)) subByUser.set(s.user_id, s);
+    });
+
+    const combinedIds = Array.from(new Set([
+      ...assignedIds,
+      ...(submissionsData || []).map((s: any) => s.user_id).filter(Boolean),
+    ]));
+
+    const orderMap = getUserImportOrderMap();
+    const indexById = new Map<string, number>();
+    combinedIds.forEach((uid, i) => indexById.set(uid, i));
+
+    const sortedCombinedIds = [...combinedIds].sort((a, b) => {
+      const oa = orderMap.has(a) ? orderMap.get(a)! : Number.MAX_SAFE_INTEGER;
+      const ob = orderMap.has(b) ? orderMap.get(b)! : Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+      return (indexById.get(a) ?? 0) - (indexById.get(b) ?? 0);
+    });
+
+    const orderedParticipants = sortedCombinedIds.map((uid) => ({
+      user_id: uid,
+      submission: subByUser.get(uid) || null,
+    }));
+
+    const orderedSubmissions = orderedParticipants
+      .filter((p) => p.submission !== null)
+      .map((p) => p.submission);
+
+    const absentIds = orderedParticipants
+      .filter((p) => p.submission === null)
+      .map((p) => p.user_id);
+
     return {
       activeQuizMeta,
       targetType: target.type,
       assignedIds,
+      orderedParticipants,
+      orderedSubmissions,
       absentIds,
       appearedCount: (submissionsData || []).length,
       absentCount: absentIds.length,
@@ -579,7 +690,21 @@ export default function QuizzesPage() {
     setSubmissionsLoading(true);
     try {
       const localQuiz = quizzes.find((x: any) => x.id === quizId);
-      const d = await fetchApi(`/api/v1/quizzes/${quizId}/submissions`);
+      const [d, procRes] = await Promise.all([
+        fetchApi(`/api/v1/quizzes/${quizId}/submissions`),
+        fetchApi(`/api/v1/proctoring/violations?exam_id=${encodeURIComponent(quizId)}`).catch(() => ({ violations: [] })),
+      ]);
+
+      const groupedViolations: Record<string, any[]> = {};
+      const vList = Array.isArray(procRes?.violations) ? procRes.violations : [];
+      vList.forEach((v: any) => {
+        const sid = String(v?.student_id || '');
+        if (!sid) return;
+        if (!groupedViolations[sid]) groupedViolations[sid] = [];
+        groupedViolations[sid].push(v);
+      });
+      setSubmissionsViolations(groupedViolations);
+
       const quizMeta = d?.quiz || localQuiz || null;
       setSubmissionsQuizDetail(quizMeta);
 
@@ -613,6 +738,7 @@ export default function QuizzesPage() {
       setSubmissionsQuestions([]);
       setSubmissionsQuizDetail(null);
       setSubmissionsEnrolledIds([]);
+      setSubmissionsViolations({});
     } finally { setSubmissionsLoading(false); }
   };
 
@@ -633,7 +759,7 @@ export default function QuizzesPage() {
   };
 
   const exportQuizScoreReport = (quizItem: any) => {
-    const { activeQuizMeta, absentIds, appearedCount, absentCount, totalAssignedCount } = getAttendanceBreakdown(quizItem);
+    const { activeQuizMeta, orderedParticipants, appearedCount, absentCount, totalAssignedCount } = getAttendanceBreakdown(quizItem);
     const courseTitle = courses.find((c: any) => c.id === activeQuizMeta.course_id)?.title || 'Course';
     const totalMarks = submissionsQuestions.reduce((s: number, qq: any) => s + (qq.marks || 0), 0);
     const now = new Date();
@@ -666,31 +792,23 @@ Downloaded On : ${downloadDate} ${downloadTime}
 Sl.no,Candidate ID,Candidate Name,Candidate Email,Group,Unique ID,Assessment Status,Malpractice Logs,Marks Obtained
 `;
 
-    const submittedRows = (submissionsData || []).map((sub: any, idx: number) => {
+    const rows = orderedParticipants.map(({ user_id: uid, submission: sub }, idx: number) => {
       const slNo = idx + 1;
-      const user = users.find((u: any) => u.id === sub.user_id);
-      const candEmail = emailOf(sub.user_id) || user?.username || sub.user_id;
-      const candId = candEmail.split('@')[0] || sub.user_id.slice(0, 8);
-      const candName = nameOf(sub.user_id) || 'Student';
-      const group = user?.branch || user?.department || sub.tenant_id || 'Batch 1';
-      const uniqueId = sub.user_id;
-      const status = sub.is_graded ? 'Graded' : 'Submitted';
-      const malpractice = (sub.violation_count && sub.violation_count > 0) ? `${sub.violation_count} Violations` : '0 Violations';
-      const marks = `${sub.score ?? 0} / ${totalMarks}`;
-      return [slNo, csvCell(candId), csvCell(candName), csvCell(candEmail), csvCell(group), csvCell(uniqueId), csvCell(status), csvCell(malpractice), csvCell(marks)].join(',');
-    });
-
-    const absentRows = absentIds.map((uid: string, idx: number) => {
-      const slNo = (submissionsData || []).length + idx + 1;
       const user = users.find((u: any) => u.id === uid);
       const candEmail = emailOf(uid) || user?.username || uid;
       const candId = candEmail.split('@')[0] || uid.slice(0, 8);
       const candName = nameOf(uid) || 'Student';
-      const group = user?.branch || user?.department || activeQuizMeta.tenant_id || 'Batch 1';
-      return [slNo, csvCell(candId), csvCell(candName), csvCell(candEmail), csvCell(group), csvCell(uid), csvCell('Absent'), csvCell('—'), csvCell('Absent')].join(',');
-    });
+      const group = user?.branch || user?.department || sub?.tenant_id || activeQuizMeta.tenant_id || 'Batch 1';
 
-    const rows = [...submittedRows, ...absentRows].join('\n');
+      if (!sub) {
+        return [slNo, csvCell(candId), csvCell(candName), csvCell(candEmail), csvCell(group), csvCell(uid), csvCell('Absent'), csvCell('—'), csvCell('Absent')].join(',');
+      }
+
+      const status = sub.is_graded ? 'Graded' : 'Submitted';
+      const { text: malpractice } = formatViolationSummary(sub, submissionsViolations[uid] || []);
+      const marks = `${sub.score ?? 0} / ${totalMarks}`;
+      return [slNo, csvCell(candId), csvCell(candName), csvCell(candEmail), csvCell(group), csvCell(uid), csvCell(status), csvCell(malpractice), csvCell(marks)].join(',');
+    }).join('\n');
 
     const csvContent = '\uFEFF' + headerBlock + rows;
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1224,7 +1342,8 @@ Sl.no,Candidate ID,Candidate Name,Candidate Email,Group,Unique ID,Assessment Sta
 
             {/* Submissions Drawer */}
             {submissionsQuizId === q.id && (() => {
-              const { absentIds, appearedCount, absentCount, totalAssignedCount } = getAttendanceBreakdown(q);
+              const { orderedParticipants, appearedCount, absentCount, totalAssignedCount } = getAttendanceBreakdown(q);
+              const totalMarks = submissionsQuestions.reduce((s: number, qq: any) => s + (qq.marks || 0), 0);
               return (
               <div style={{ marginTop: '16px', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '14px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '10px', flexWrap: 'wrap' }}>
@@ -1255,154 +1374,149 @@ Sl.no,Candidate ID,Candidate Name,Candidate Email,Group,Unique ID,Assessment Sta
                 </div>
                 {submissionsLoading ? (
                   <p style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>Loading submissions...</p>
+                ) : orderedParticipants.length === 0 ? (
+                  <p style={{ color: 'var(--text-secondary)', fontSize: '13px', margin: 0 }}>No submissions or assigned students found.</p>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                    {submissionsData.length === 0 ? (
-                      <p style={{ color: 'var(--text-secondary)', fontSize: '13px', margin: 0 }}>No submissions received yet.</p>
-                    ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        {submissionsData.map((sub: any) => {
-                          const totalMarks = submissionsQuestions.reduce((s: number, qq: any) => s + (qq.marks || 0), 0);
-                          const isExpanded = expandedSubId === sub.id;
-                          const hasScore = sub.score !== null && sub.score !== undefined;
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {orderedParticipants.map(({ user_id: uid, submission: sub }, idx: number) => {
+                      const slNo = idx + 1;
+                      const u = users.find((x: any) => x.id === uid);
+                      const email = emailOf(uid) || u?.username || '';
+                      const group = u?.branch || u?.department || '';
 
-                          return (
-                            <div key={sub.id} style={{ padding: '12px 14px', background: 'rgba(0,0,0,0.3)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                                <div>
-                                  <div style={{ fontSize: '13px', fontWeight: 600, color: '#fff' }}>
-                                    {nameOf(sub.user_id)}
-                                    {emailOf(sub.user_id) && <span style={{ color: 'var(--text-secondary)', marginLeft: '8px', fontSize: '12px', fontWeight: 400 }}>({emailOf(sub.user_id)})</span>}
-                                  </div>
-                                  <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                                    Submitted: {sub.submitted_at ? new Date(sub.submitted_at).toLocaleString() : '—'}
-                                  </div>
-                                </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                  <span className={`badge ${sub.is_graded ? 'badge-success' : 'badge-warning'}`}>
-                                    Score: {hasScore ? sub.score : 0} / {totalMarks} Marks
-                                  </span>
-                                  <button
-                                    type="button"
-                                    className="btn-secondary"
-                                    style={{ fontSize: '11px', padding: '4px 8px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                                    onClick={() => setExpandedSubId(isExpanded ? null : sub.id)}
-                                  >
-                                    <Eye size={12} /> {isExpanded ? 'Hide Details' : 'Review & Grade'}
-                                  </button>
-                                </div>
+                      if (!sub) {
+                        return (
+                          <div key={`absent-${uid}`} style={{ padding: '10px 14px', background: 'rgba(244,63,94,0.04)', borderRadius: '8px', border: '1px solid rgba(244,63,94,0.15)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                            <div>
+                              <div style={{ fontSize: '13px', fontWeight: 600, color: '#fff' }}>
+                                <span style={{ color: 'var(--text-secondary)', marginRight: '8px', fontSize: '12px' }}>#{slNo}</span>
+                                {nameOf(uid)}
+                                {email && <span style={{ color: 'var(--text-secondary)', marginLeft: '8px', fontSize: '12px', fontWeight: 400 }}>({email})</span>}
                               </div>
-
-                              {/* Expanded Submission Answers and Grade Form */}
-                              {isExpanded && (
-                                <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-                                  <h5 style={{ fontSize: '12px', fontWeight: 700, margin: '0 0 8px 0', color: 'var(--accent-color)' }}>Student Responses:</h5>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
-                                    {submissionsQuestions.map((qq: any, qIdx: number) => {
-                                      const rawAns = sub.answers?.[qq.question_id] ?? sub.answers?.[String(qIdx)];
-                                      const ansStr = rawAns !== undefined && rawAns !== null ? String(rawAns) : '';
-                                      const opts = safeParseOptions(qq.options);
-                                      let ansText = ansStr;
-                                      if (opts.length > 0 && ansStr) {
-                                        const match = opts.find((o: any) => String(o?.id) === ansStr || String(o) === ansStr);
-                                        if (match) ansText = typeof match === 'object' ? (match.text || String(match.id)) : String(match);
-                                      }
-
-                                      return (
-                                        <div key={qq.question_id || qIdx} style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.04)', borderRadius: '6px', padding: '8px 10px' }}>
-                                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 600, color: '#fff', marginBottom: '4px' }}>
-                                            <span>Q{qIdx + 1}. {qq.title}</span>
-                                            <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>({qq.marks} Marks · {qq.type})</span>
-                                          </div>
-                                          <div style={{ fontSize: '12px', color: 'var(--text-secondary)', background: 'rgba(0,0,0,0.2)', padding: '6px 8px', borderRadius: '4px' }}>
-                                            <span style={{ color: 'var(--accent-color)', fontWeight: 600 }}>Answer: </span>
-                                            <span style={{ color: '#fff' }}>{ansText || '(No answer provided)'}</span>
-                                          </div>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-
-                                  {/* Manual Grading Form */}
-                                  <div style={{ background: 'rgba(99,102,241,0.05)', border: '1px solid rgba(99,102,241,0.2)', borderRadius: '6px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                    <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-                                      <label style={{ fontSize: '12px', fontWeight: 600, minWidth: '120px' }}>
-                                        Score (out of {totalMarks}):
-                                      </label>
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        max={totalMarks}
-                                        step="0.5"
-                                        value={quizGradeInputs[sub.id] ?? ''}
-                                        onChange={e => setQuizGradeInputs(prev => ({ ...prev, [sub.id]: e.target.value }))}
-                                        style={{ width: '90px', padding: '4px 8px', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(0,0,0,0.4)', color: '#fff', fontSize: '12px' }}
-                                        placeholder="0"
-                                      />
-                                    </div>
-                                    <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-                                      <label style={{ fontSize: '12px', fontWeight: 600, minWidth: '120px' }}>
-                                        Feedback:
-                                      </label>
-                                      <input
-                                        type="text"
-                                        value={quizFeedbackInputs[sub.id] ?? ''}
-                                        onChange={e => setQuizFeedbackInputs(prev => ({ ...prev, [sub.id]: e.target.value }))}
-                                        style={{ flex: 1, minWidth: '200px', padding: '4px 8px', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(0,0,0,0.4)', color: '#fff', fontSize: '12px' }}
-                                        placeholder="Add feedback for student..."
-                                      />
-                                      <button
-                                        type="button"
-                                        className="btn-primary"
-                                        style={{ fontSize: '11px', padding: '5px 12px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                                        disabled={gradingId === sub.id}
-                                        onClick={() => gradeQuizSubmission(sub.id, totalMarks)}
-                                      >
-                                        <Check size={12} /> {gradingId === sub.id ? 'Saving...' : 'Save & Release Grade'}
-                                      </button>
-                                    </div>
-                                  </div>
+                              {group && (
+                                <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                                  {group}
                                 </div>
                               )}
                             </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                            <span style={{ fontSize: '11px', padding: '3px 10px', borderRadius: '999px', background: 'rgba(244,63,94,0.14)', border: '1px solid rgba(244,63,94,0.35)', color: '#fb7185', fontWeight: 600 }}>
+                              Absent
+                            </span>
+                          </div>
+                        );
+                      }
 
-                    {/* Absent Students List */}
-                    {absentIds.length > 0 && (
-                      <div style={{ marginTop: '4px', paddingTop: '12px', borderTop: '1px dashed rgba(244,63,94,0.25)' }}>
-                        <h5 style={{ fontSize: '13px', fontWeight: 600, margin: '0 0 8px 0', color: '#fb7185' }}>
-                          Absent Students ({absentIds.length})
-                        </h5>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                          {absentIds.map((uid: string) => {
-                            const u = users.find((x: any) => x.id === uid);
-                            const email = emailOf(uid) || u?.username || '';
-                            const group = u?.branch || u?.department || '';
-                            return (
-                              <div key={uid} style={{ padding: '10px 14px', background: 'rgba(244,63,94,0.04)', borderRadius: '8px', border: '1px solid rgba(244,63,94,0.15)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                                <div>
-                                  <div style={{ fontSize: '13px', fontWeight: 600, color: '#fff' }}>
-                                    {nameOf(uid)}
-                                    {email && <span style={{ color: 'var(--text-secondary)', marginLeft: '8px', fontSize: '12px', fontWeight: 400 }}>({email})</span>}
-                                  </div>
-                                  {group && (
-                                    <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                                      {group}
-                                    </div>
-                                  )}
-                                </div>
-                                <span style={{ fontSize: '11px', padding: '3px 10px', borderRadius: '999px', background: 'rgba(244,63,94,0.14)', border: '1px solid rgba(244,63,94,0.35)', color: '#fb7185', fontWeight: 600 }}>
-                                  Absent
-                                </span>
+                      const isExpanded = expandedSubId === sub.id;
+                      const hasScore = sub.score !== null && sub.score !== undefined;
+                      const vSummary = formatViolationSummary(sub, submissionsViolations[uid] || []);
+
+                      return (
+                        <div key={sub.id} style={{ padding: '12px 14px', background: 'rgba(0,0,0,0.3)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                            <div>
+                              <div style={{ fontSize: '13px', fontWeight: 600, color: '#fff' }}>
+                                <span style={{ color: 'var(--text-secondary)', marginRight: '8px', fontSize: '12px' }}>#{slNo}</span>
+                                {nameOf(sub.user_id)}
+                                {email && <span style={{ color: 'var(--text-secondary)', marginLeft: '8px', fontSize: '12px', fontWeight: 400 }}>({email})</span>}
                               </div>
-                            );
-                          })}
+                              <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px', display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                                <span>Submitted: {sub.submitted_at ? new Date(sub.submitted_at).toLocaleString() : '—'}</span>
+                                {vSummary.count > 0 && (
+                                  <span style={{ color: '#fbbf24', fontWeight: 600 }}>
+                                    · {vSummary.text}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <span className={`badge ${sub.is_graded ? 'badge-success' : 'badge-warning'}`}>
+                                Score: {hasScore ? sub.score : 0} / {totalMarks} Marks
+                              </span>
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                style={{ fontSize: '11px', padding: '4px 8px', display: 'flex', alignItems: 'center', gap: '4px' }}
+                                onClick={() => setExpandedSubId(isExpanded ? null : sub.id)}
+                              >
+                                <Eye size={12} /> {isExpanded ? 'Hide Details' : 'Review & Grade'}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Expanded Submission Answers and Grade Form */}
+                          {isExpanded && (
+                            <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                              <h5 style={{ fontSize: '12px', fontWeight: 700, margin: '0 0 8px 0', color: 'var(--accent-color)' }}>Student Responses:</h5>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
+                                {submissionsQuestions.map((qq: any, qIdx: number) => {
+                                  const rawAns = sub.answers?.[qq.question_id] ?? sub.answers?.[String(qIdx)];
+                                  const ansStr = rawAns !== undefined && rawAns !== null ? String(rawAns) : '';
+                                  const opts = safeParseOptions(qq.options);
+                                  let ansText = ansStr;
+                                  if (opts.length > 0 && ansStr) {
+                                    const match = opts.find((o: any) => String(o?.id) === ansStr || String(o) === ansStr);
+                                    if (match) ansText = typeof match === 'object' ? (match.text || String(match.id)) : String(match);
+                                  }
+
+                                  return (
+                                    <div key={qq.question_id || qIdx} style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.04)', borderRadius: '6px', padding: '8px 10px' }}>
+                                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 600, color: '#fff', marginBottom: '4px' }}>
+                                        <span>Q{qIdx + 1}. {qq.title}</span>
+                                        <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>({qq.marks} Marks · {qq.type})</span>
+                                      </div>
+                                      <div style={{ fontSize: '12px', color: 'var(--text-secondary)', background: 'rgba(0,0,0,0.2)', padding: '6px 8px', borderRadius: '4px' }}>
+                                        <span style={{ color: 'var(--accent-color)', fontWeight: 600 }}>Answer: </span>
+                                        <span style={{ color: '#fff' }}>{ansText || '(No answer provided)'}</span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+
+                              {/* Manual Grading Form */}
+                              <div style={{ background: 'rgba(99,102,241,0.05)', border: '1px solid rgba(99,102,241,0.2)', borderRadius: '6px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                                  <label style={{ fontSize: '12px', fontWeight: 600, minWidth: '120px' }}>
+                                    Score (out of {totalMarks}):
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max={totalMarks}
+                                    step="0.5"
+                                    value={quizGradeInputs[sub.id] ?? ''}
+                                    onChange={e => setQuizGradeInputs(prev => ({ ...prev, [sub.id]: e.target.value }))}
+                                    style={{ width: '90px', padding: '4px 8px', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(0,0,0,0.4)', color: '#fff', fontSize: '12px' }}
+                                    placeholder="0"
+                                  />
+                                </div>
+                                <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                                  <label style={{ fontSize: '12px', fontWeight: 600, minWidth: '120px' }}>
+                                    Feedback:
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={quizFeedbackInputs[sub.id] ?? ''}
+                                    onChange={e => setQuizFeedbackInputs(prev => ({ ...prev, [sub.id]: e.target.value }))}
+                                    style={{ flex: 1, minWidth: '200px', padding: '4px 8px', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(0,0,0,0.4)', color: '#fff', fontSize: '12px' }}
+                                    placeholder="Add feedback for student..."
+                                  />
+                                  <button
+                                    type="button"
+                                    className="btn-primary"
+                                    style={{ fontSize: '11px', padding: '5px 12px', display: 'flex', alignItems: 'center', gap: '4px' }}
+                                    disabled={gradingId === sub.id}
+                                    onClick={() => gradeQuizSubmission(sub.id, totalMarks)}
+                                  >
+                                    <Check size={12} /> {gradingId === sub.id ? 'Saving...' : 'Save & Release Grade'}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    )}
+                      );
+                    })}
                   </div>
                 )}
               </div>
