@@ -35,35 +35,24 @@ async def get_redis_client():
 
 async def seed_redis_leaderboard():
     """
-    Populates the Redis leaderboard from the sample student store on startup
-    (only if the global set is empty, so real earned XP is never overwritten).
+    Removes any legacy demo/sample student entries (STU_*) from Redis leaderboard
+    so rankings and counts only reflect real LMS students with earned XP.
     """
     r = await get_redis_client()
     if not r:
         return
     try:
-        # Per-student check (not a zcard guard): always add demo students that are
-        # missing, but never touch or overwrite real earned XP entries.
-        existing = set(await r.zrange("leaderboard:global", 0, -1))
-        students = db_manager.in_memory_store.get("students", [])
-        added = 0
-        for s in students:
-            sid = s.get("student_id")
-            if not sid or sid in existing:
-                continue
-            xp = int(s.get("xp_points", 0))
-            await r.zadd("leaderboard:global", {sid: xp})
-            await r.set(f"student_meta:{sid}", json.dumps({
-                "student_id": sid,
-                "student_name": s.get("name", "Student"),
-                "batch_id": s.get("batch_id", "BATCH_2026_A"),
-                "xp_points": xp,
-                "level": s.get("level", (xp // 250) + 1)
-            }))
-            added += 1
-        logger.info(f"Seeded {added} sample students into Redis leaderboard.")
+        existing = await r.zrange("leaderboard:global", 0, -1)
+        removed = 0
+        for sid in existing:
+            if str(sid).startswith("STU_"):
+                await r.zrem("leaderboard:global", sid)
+                await r.delete(f"student_meta:{sid}")
+                removed += 1
+        if removed:
+            logger.info(f"Removed {removed} demo sample students from Redis leaderboard.")
     except Exception as e:
-        logger.warning(f"Redis leaderboard seed failed: {e}")
+        logger.warning(f"Redis leaderboard cleanup failed: {e}")
 
 async def update_redis_leaderboard(student_id: str, student_name: str, batch_id: str, xp: int, level: int):
     """
@@ -111,9 +100,15 @@ async def fetch_leaderboard_rankings(batch_id: Optional[str] = None, limit: int 
         try:
             redis_key = f"leaderboard:batch:{batch_id}" if batch_id else "leaderboard:global"
             # ZREVRANGE to get top scores in descending order
-            top_student_ids = await r.zrevrange(redis_key, 0, limit - 1, withscores=True)
+            top_student_ids = await r.zrevrange(redis_key, 0, limit + 25, withscores=True)
             
-            for rank_idx, (stu_id, score) in enumerate(top_student_ids, start=1):
+            rank_idx = 0
+            for stu_id, score in top_student_ids:
+                if str(stu_id).startswith("STU_") or int(score) <= 0:
+                    continue
+                rank_idx += 1
+                if rank_idx > limit:
+                    break
                 meta_str = await r.get(f"student_meta:{stu_id}")
                 if meta_str:
                     meta = json.loads(meta_str)
@@ -191,29 +186,23 @@ async def get_student_leaderboard_rank(student_id: str):
             total = await r.zcard("leaderboard:global")
             if zrank is not None:
                 xp = await r.zscore("leaderboard:global", student_id) or 0
-                return {"student_id": student_id, "rank": zrank + 1, "total_students": int(total), "xp_points": int(xp)}
-            # Not on the board yet: count how many are above (all of them)
-            return {"student_id": student_id, "rank": int(total) + 1, "total_students": int(total), "xp_points": 0}
+                if int(xp) > 0:
+                    return {"student_id": student_id, "rank": zrank + 1, "total_students": int(total), "xp_points": int(xp)}
+            # Not on the board yet or 0 XP: do not assign a dummy rank
+            return {"student_id": student_id, "rank": None, "total_students": int(total), "xp_points": 0}
         except Exception as e:
             logger.warning(f"Redis rank fetch error: {e}")
 
-    # Fallback: scan primary store
-    students = []
-    if not db_manager.use_in_memory and db_manager.db is not None:
-        try:
-            students = await db_manager.db.students.find({}, {"_id": 0}).to_list(None)
-        except Exception:
-            students = list(in_memory_leaderboard.values())
-    else:
-        students = list(db_manager.in_memory_store.get("students", []))
-    students.sort(key=lambda s: s.get("xp_points", 0), reverse=True)
-    rank = next((i + 1 for i, s in enumerate(students) if s.get("student_id") == student_id), len(students) + 1)
-    my = next((s for s in students if s.get("student_id") == student_id), {})
+    # Fallback: scan in-memory real leaderboard entries only
+    real_students = [s for s in in_memory_leaderboard.values() if not str(s.get("student_id", "")).startswith("STU_") and int(s.get("xp_points", 0)) > 0]
+    real_students.sort(key=lambda s: s.get("xp_points", 0), reverse=True)
+    my = next((s for s in real_students if s.get("student_id") == student_id), None)
+    rank = next((i + 1 for i, s in enumerate(real_students) if s.get("student_id") == student_id), None)
     return {
         "student_id": student_id,
         "rank": rank,
-        "total_students": len(students),
-        "xp_points": int(my.get("xp_points", 0)),
+        "total_students": len(real_students),
+        "xp_points": int(my.get("xp_points", 0)) if my else 0,
     }
 
 

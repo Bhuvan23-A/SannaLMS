@@ -131,8 +131,7 @@ async def seed_sample_data():
             await db_manager.db.placement_drives.delete_many({})
             await db_manager.db.placement_drives.insert_many(sample_drives)
 
-            await db_manager.db.placement_applications.delete_many({})
-            await db_manager.db.proctoring_violations.delete_many({})
+            # Preserve real placement applications and proctoring violation logs across restarts
             logger.info("Successfully seeded MongoDB with fresh sample records.")
             return
         except Exception as e:

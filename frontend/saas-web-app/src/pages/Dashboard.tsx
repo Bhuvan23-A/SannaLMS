@@ -268,55 +268,11 @@ export const Dashboard: React.FC = () => {
   }, []);
 
   // --- CORE LMS STATE ---
-  // Demo courses are only a fallback: as soon as the real "my courses" API
-  // responds (role-scoped to the student's enrollments), they are replaced.
-  const DEMO_COURSES: any[] = [
-    {
-      id: 'c-1',
-      title: 'Introduction to Python & Isolated RAG Architectures',
-      description: 'Master isolated backend code execution, Docker containers API, and build semantic RAG tutoring models.',
-      duration: '4 weeks',
-      enrolled: true,
-      progress: 60,
-      image: 'https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?auto=format&fit=crop&w=800&q=80',
-      modules: [
-        {
-          title: 'Module 1: Safe Sandboxed Code Runners',
-          lessons: [
-            { id: 'l1', title: '1.1 Containerizing Python compilers with Docker SDK', duration: '12 mins', completed: true, video: 'https://www.w3schools.com/html/mov_bbb.mp4', transcript: 'In this lecture, we study the core implementation of Go sandboxed execution engines utilizing Docker API to spawn temporary containers.' },
-            { id: 'l2', title: '1.2 Restricting memory bounds and system calls', duration: '15 mins', completed: true, video: 'https://www.w3schools.com/html/mov_bbb.mp4', transcript: 'This session details how to limit CPU cores to 0.5 and RAM to 128MB per execution to prevent Denial of Service resource exhaustion.' },
-            { id: 'l3', title: '1.3 Dynamic terminal logs streaming', duration: '18 mins', completed: false, video: 'https://www.w3schools.com/html/mov_bbb.mp4', transcript: 'We explore WebSocket integrations to capture standard output streams from standard Alpine execution runs in real time.' },
-          ]
-        },
-        {
-          title: 'Module 2: Machine Learning & Adaptive Tests',
-          lessons: [
-            { id: 'l4', title: '2.1 Computer Adaptive Testing (CAT) theory', duration: '20 mins', completed: false, video: 'https://www.w3schools.com/html/mov_bbb.mp4', transcript: 'Learn about Item Response Theory (IRT) and how to calculate difficulty index shifts on consecutive answer submissions.' },
-            { id: 'l5', title: '2.2 Real-time difficulty index adjustments', duration: '14 mins', completed: false, video: 'https://www.w3schools.com/html/mov_bbb.mp4', transcript: 'Reviewing backend Express route controllers that adapt the next test question from Easy, Medium, or Hard pools.' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'c-2',
-      title: 'Next.js Microservices Orchestration',
-      description: 'Learn modern API routing with Kong Gateways, Keycloak OIDC sessions, and Docker Compose networks.',
-      duration: '6 weeks',
-      enrolled: false,
-      progress: 0,
-      image: 'https://images.unsplash.com/photo-1517694712202-14dd9538aa97?auto=format&fit=crop&w=800&q=80',
-      modules: []
-    }
-  ];
-
-  const [courses, setCourses] = useState<any[]>(DEMO_COURSES);
+  const [courses, setCourses] = useState<any[]>([]);
   const [coursesLoading, setCoursesLoading] = useState(false);
   
-  const [selectedCourse, setSelectedCourse] = useState<any>(courses[0]);
-  // NOTE: this initializer is re-evaluated on every render (React only USES it on the first),
-  // so it must be safe even after `courses` is replaced with the student's real enrollments
-  // (which may have zero modules/lessons). Optional chaining keeps it crash-proof.
-  const [activeLesson, setActiveLesson] = useState<any>(courses[0]?.modules?.[0]?.lessons?.[0]);
+  const [selectedCourse, setSelectedCourse] = useState<any>(null);
+  const [activeLesson, setActiveLesson] = useState<any>(null);
   const [isPlayingVideo, setIsPlayingVideo] = useState(false);
   const [videoWatchedProgress, setVideoWatchedProgress] = useState(0);
   // Video can be blocked by some networks/ad blockers — show the transcript fallback.
@@ -324,7 +280,7 @@ export const Dashboard: React.FC = () => {
 
   // --- REAL "MY COURSES" (#fix): students see the courses they are enrolled in,
   // with their real curriculum (modules -> lessons -> topics) from course-service.
-  const [playerCourseId, setPlayerCourseId] = useState<string>(courses[0]?.id || '');
+  const [playerCourseId, setPlayerCourseId] = useState<string>('');
   const [courseResources, setCourseResources] = useState<any[]>([]);
   const [resourcesLoading, setResourcesLoading] = useState(false);
 
@@ -367,7 +323,13 @@ export const Dashboard: React.FC = () => {
     try {
       const resp = await apiClient.get('/courses');
       const list = Array.isArray(resp.data) ? resp.data : [];
-      if (list.length === 0) return; // keep the demo fallback when nothing is published yet
+      if (list.length === 0) {
+        setCourses([]);
+        setSelectedCourse(null);
+        setActiveLesson(null);
+        setPlayerCourseId('');
+        return;
+      }
       const enriched: any[] = [];
       for (const c of list) {
         const course: any = {
@@ -435,7 +397,11 @@ export const Dashboard: React.FC = () => {
         }
       }
     } catch (err: any) {
-      console.warn('Could not load real courses — showing demo content', err?.message || err);
+      console.warn('Could not load real courses', err?.message || err);
+      setCourses([]);
+      setSelectedCourse(null);
+      setActiveLesson(null);
+      setPlayerCourseId('');
     } finally {
       setCoursesLoading(false);
     }
@@ -958,7 +924,7 @@ export const Dashboard: React.FC = () => {
       try {
         const rankResp = await apiClient.get(`${window.location.origin}/api/gamification/leaderboard/rank/${keycloak.subject}`);
         const d = rankResp.data || {};
-        setLeaderboardRank({ rank: d.rank ?? 1, total_students: d.total_students ?? 1 });
+        setLeaderboardRank(d.rank ? { rank: d.rank, total_students: d.total_students ?? 1 } : null);
       } catch { setLeaderboardRank(null); }
       // 3. Quiz-score percentile vs the whole college
       try {
@@ -1065,6 +1031,7 @@ export const Dashboard: React.FC = () => {
   };
 
   const handleLessonCompleteToggle = (lessonId: string) => {
+    if (!selectedCourse) return;
     let toggledLesson: any = null;
     const updatedCourses = courses.map(course => {
       if (course.id !== selectedCourse.id) return course;
@@ -1083,7 +1050,7 @@ export const Dashboard: React.FC = () => {
       // Recalculate progress
       const totalLessons = updatedModules.reduce((acc: number, cur: any) => acc + cur.lessons.length, 0);
       const completedLessons = updatedModules.reduce((acc: number, cur: any) => acc + cur.lessons.filter((l: any) => l.completed).length, 0);
-      const newProgress = Math.round((completedLessons / totalLessons) * 100);
+      const newProgress = totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : 0;
 
       const updatedCourse = { ...course, modules: updatedModules, progress: newProgress };
       if (selectedCourse.id === course.id) {
@@ -1093,7 +1060,7 @@ export const Dashboard: React.FC = () => {
     });
 
     // Keep the video player's button in sync with the curriculum list
-    if (toggledLesson && toggledLesson.id === activeLesson.id) {
+    if (toggledLesson && activeLesson && toggledLesson.id === activeLesson.id) {
       setActiveLesson(toggledLesson);
     }
 
@@ -2241,19 +2208,31 @@ export const Dashboard: React.FC = () => {
               )}
             </button>
 
-            {/* Role Evaluator & Switcher */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', background: 'rgba(255,255,255,0.03)', padding: '0.5rem 1rem', borderRadius: '1rem', border: '1px solid rgba(255,255,255,0.05)' }}>
-              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>View Mode:</span>
-              <div style={{ display: 'flex', gap: '0.25rem' }}>
-                <button onClick={() => { setSelectedRole('STUDENT'); setActiveTab('overview'); }} style={{ padding: '0.35rem 0.75rem', borderRadius: '0.5rem', border: 'none', fontSize: '0.8rem', fontWeight: 600, background: selectedRole === 'STUDENT' ? 'var(--accent-indigo)' : 'transparent', color: selectedRole === 'STUDENT' ? '#fff' : 'var(--text-secondary)', cursor: 'pointer' }}>Student</button>
-                {hasTrainerRole && (
-                  <button onClick={() => { setSelectedRole('INSTRUCTOR'); setActiveTab('overview'); }} style={{ padding: '0.35rem 0.75rem', borderRadius: '0.5rem', border: 'none', fontSize: '0.8rem', fontWeight: 600, background: selectedRole === 'INSTRUCTOR' ? 'var(--accent-cyan)' : 'transparent', color: selectedRole === 'INSTRUCTOR' ? '#fff' : 'var(--text-secondary)', cursor: 'pointer' }}>Trainer</button>
-                )}
-                {hasAdminRole && (
-                  <button onClick={() => { setSelectedRole('ADMIN'); setActiveTab('overview'); }} style={{ padding: '0.35rem 0.75rem', borderRadius: '0.5rem', border: 'none', fontSize: '0.8rem', fontWeight: 600, background: selectedRole === 'ADMIN' ? 'var(--accent-emerald)' : 'transparent', color: selectedRole === 'ADMIN' ? '#fff' : 'var(--text-secondary)', cursor: 'pointer' }}>Admin</button>
-                )}
+            {/* Student Name Badge (or Role Switcher for Staff) */}
+            {(hasTrainerRole || hasAdminRole) ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', background: 'rgba(255,255,255,0.03)', padding: '0.5rem 1rem', borderRadius: '1rem', border: '1px solid rgba(255,255,255,0.05)' }}>
+                <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>View Mode:</span>
+                <div style={{ display: 'flex', gap: '0.25rem' }}>
+                  <button onClick={() => { setSelectedRole('STUDENT'); setActiveTab('overview'); }} style={{ padding: '0.35rem 0.75rem', borderRadius: '0.5rem', border: 'none', fontSize: '0.8rem', fontWeight: 600, background: selectedRole === 'STUDENT' ? 'var(--accent-indigo)' : 'transparent', color: selectedRole === 'STUDENT' ? '#fff' : 'var(--text-secondary)', cursor: 'pointer' }}>Student</button>
+                  {hasTrainerRole && (
+                    <button onClick={() => { setSelectedRole('INSTRUCTOR'); setActiveTab('overview'); }} style={{ padding: '0.35rem 0.75rem', borderRadius: '0.5rem', border: 'none', fontSize: '0.8rem', fontWeight: 600, background: selectedRole === 'INSTRUCTOR' ? 'var(--accent-cyan)' : 'transparent', color: selectedRole === 'INSTRUCTOR' ? '#fff' : 'var(--text-secondary)', cursor: 'pointer' }}>Trainer</button>
+                  )}
+                  {hasAdminRole && (
+                    <button onClick={() => { setSelectedRole('ADMIN'); setActiveTab('overview'); }} style={{ padding: '0.35rem 0.75rem', borderRadius: '0.5rem', border: 'none', fontSize: '0.8rem', fontWeight: 600, background: selectedRole === 'ADMIN' ? 'var(--accent-emerald)' : 'transparent', color: selectedRole === 'ADMIN' ? '#fff' : 'var(--text-secondary)', cursor: 'pointer' }}>Admin</button>
+                  )}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', background: 'rgba(255,255,255,0.04)', padding: '0.5rem 1rem', borderRadius: '0.75rem', border: '1px solid rgba(255,255,255,0.08)' }}>
+                <User size={16} color="var(--accent-cyan)" />
+                <span style={{ fontSize: '0.9rem', fontWeight: 600, color: '#fff' }}>
+                  {[userProfile?.firstName, userProfile?.lastName].filter(Boolean).join(' ').trim()
+                    || keycloak.tokenParsed?.name
+                    || keycloak.tokenParsed?.preferred_username
+                    || 'Student'}
+                </span>
+              </div>
+            )}
           </div>
         </header>
 
@@ -2279,7 +2258,7 @@ export const Dashboard: React.FC = () => {
               </div>
               <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)', borderRadius: '1rem', padding: '1.5rem' }}>
                 <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Global Leaderboard Rank</p>
-                <h2 style={{ fontSize: '2rem', marginTop: '0.5rem', color: 'var(--accent-indigo)' }}>{leaderboardRank ? `#${leaderboardRank.rank}` : '—'}</h2>
+                <h2 style={{ fontSize: '2rem', marginTop: '0.5rem', color: 'var(--accent-indigo)' }}>{leaderboardRank?.rank && (xpTotal ?? 0) > 0 ? `#${leaderboardRank.rank}` : '—'}</h2>
               </div>
             </div>
 
@@ -2288,6 +2267,15 @@ export const Dashboard: React.FC = () => {
               <div style={{ display: 'grid', gridTemplateColumns: '3fr 2fr', gap: '2rem' }}>
                 <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)', borderRadius: '1.25rem', padding: '2rem' }}>
                   <h3 style={{ fontSize: '1.2rem', marginBottom: '1.5rem' }}>Enrolled Courses</h3>
+                  {coursesLoading ? (
+                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Loading enrolled courses…</p>
+                  ) : courses.filter(c => c.enrolled).length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '2rem', border: '1px dashed rgba(255,255,255,0.08)', borderRadius: '0.75rem' }}>
+                      <BookOpen size={28} style={{ color: 'var(--text-secondary)', marginBottom: '0.75rem' }} />
+                      <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', margin: 0 }}>No courses enrolled yet. Your enrolled courses will appear here.</p>
+                    </div>
+                  ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                   {courses.filter(c => c.enrolled).map(course => (
                     <div key={course.id} style={{ display: 'flex', gap: '1.5rem', padding: '1rem', background: 'rgba(255,255,255,0.02)', borderRadius: '1rem', border: '1px solid rgba(255,255,255,0.04)' }}>
                       <img src={course.image} alt={course.title} style={{ width: '120px', height: '80px', borderRadius: '8px', objectFit: 'cover' }}
@@ -2310,6 +2298,8 @@ export const Dashboard: React.FC = () => {
                       </button>
                     </div>
                   ))}
+                  </div>
+                  )}
                 </div>
 
                 {/* Quick actions panel */}
@@ -2484,7 +2474,7 @@ export const Dashboard: React.FC = () => {
               ))}
             </div>
 
-            {(!selectedCourse || (selectedCourse.modules || []).length === 0) ? (
+            {(!selectedCourse || !activeLesson || (selectedCourse.modules || []).length === 0) ? (
               <div style={{ textAlign: 'center', padding: '3rem', border: '1px dashed rgba(255,255,255,0.08)', borderRadius: '0.75rem' }}>
                 <BookOpen size={32} style={{ color: 'var(--text-secondary)', marginBottom: '1rem' }} />
                 <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>No course content published yet. Your trainer will add modules and lessons here.</p>
@@ -3214,28 +3204,36 @@ export const Dashboard: React.FC = () => {
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
-                  {[
-                    { name: 'Python', score: 88, level: 'Advanced', color: '#38bdf8' },
-                    { name: 'C++', score: 71, level: 'Proficient', color: '#f59e0b' },
-                    { name: 'Data Structures & Algorithms', score: 74, level: 'Proficient', color: '#10b981' },
-                    { name: 'SQL & Database Queries', score: 82, level: 'Advanced', color: '#6366f1' },
-                    { name: 'Web Development (JavaScript)', score: 91, level: 'Master', color: '#ec4899' },
-                    { name: 'Algorithmic Problem Solving', score: 79, level: 'Proficient', color: '#a855f7' },
-                  ].map(skill => (
-                    <div key={skill.name} style={{ background: 'rgba(0, 0, 0, 0.3)', padding: '16px', borderRadius: '10px', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                        <span style={{ fontSize: '0.9rem', fontWeight: 600, color: '#f8fafc' }}>{skill.name}</span>
-                        <span style={{ fontSize: '1.2rem', fontWeight: 800, color: skill.color }}>{skill.score}</span>
-                      </div>
-                      <div style={{ width: '100%', height: '6px', background: 'rgba(255, 255, 255, 0.08)', borderRadius: '3px', overflow: 'hidden', marginBottom: '8px' }}>
-                        <div style={{ width: `${skill.score}%`, height: '100%', background: skill.color }} />
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#94a3b8' }}>
-                        <span>Rating Level: <strong>{skill.level}</strong></span>
-                        <span>Placement Ready</span>
-                      </div>
-                    </div>
-                  ))}
+                  {(() => {
+                    const solvedCount = solvedProblems.length;
+                    const quizPct = scorePercentile?.percentile ?? 0;
+                    const levelFor = (s: number) => s >= 80 ? 'Advanced' : s >= 50 ? 'Proficient' : s > 0 ? 'Developing' : 'Not Assessed';
+                    const problemRatio = Math.round((solvedCount / Math.max(1, CODELAB_PROBLEMS.length)) * 100);
+                    const skills = [
+                      { name: 'Python / Core Programming', score: solvedCount > 0 ? Math.min(100, problemRatio) : 0, color: '#38bdf8' },
+                      { name: 'Data Structures & Algorithms', score: solvedCount > 0 ? Math.min(100, Math.round(problemRatio * 0.85)) : 0, color: '#10b981' },
+                      { name: 'Problem Solving & Logic', score: solvedCount > 0 ? Math.min(100, Math.round((problemRatio + quizPct) / (quizPct > 0 ? 2 : 1))) : quizPct, color: '#a855f7' },
+                      { name: 'Formal Assessment Performance', score: quizPct, color: '#6366f1' },
+                    ];
+                    return skills.map(skill => {
+                      const level = levelFor(skill.score);
+                      return (
+                        <div key={skill.name} style={{ background: 'rgba(0, 0, 0, 0.3)', padding: '16px', borderRadius: '10px', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                            <span style={{ fontSize: '0.9rem', fontWeight: 600, color: '#f8fafc' }}>{skill.name}</span>
+                            <span style={{ fontSize: '1.2rem', fontWeight: 800, color: skill.color }}>{skill.score}</span>
+                          </div>
+                          <div style={{ width: '100%', height: '6px', background: 'rgba(255, 255, 255, 0.08)', borderRadius: '3px', overflow: 'hidden', marginBottom: '8px' }}>
+                            <div style={{ width: `${skill.score}%`, height: '100%', background: skill.color }} />
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#94a3b8' }}>
+                            <span>Rating Level: <strong>{level}</strong></span>
+                            <span>{skill.score >= 70 ? 'Placement Ready' : 'Keep Practicing'}</span>
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
                 </div>
               </div>
             )}
