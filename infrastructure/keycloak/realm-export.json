@@ -7,7 +7,7 @@
   "displayNameHtml": "<div class=\"kc-logo-text\"><span>Edulateral LMS</span></div>",
   "enabled": true,
   "sslRequired": "none",
-  "registrationAllowed": true,
+  "registrationAllowed": false,
   "loginWithEmailAllowed": true,
   "duplicateEmailsAllowed": false,
   "resetPasswordAllowed": true,
