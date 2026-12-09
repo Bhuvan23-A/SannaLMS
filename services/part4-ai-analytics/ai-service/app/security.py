@@ -46,8 +46,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     Prevents DOS, API abuse, and brute-force flooding.
     """
     async def dispatch(self, request: Request, call_next):
-        # Exclude static assets from rate limiting
-        if request.url.path.startswith("/static") or request.url.path == "/favicon.ico":
+        # Exclude static assets and proctoring snapshot image reads from tight per-IP limits
+        if (
+            request.url.path.startswith("/static")
+            or request.url.path == "/favicon.ico"
+            or (request.method == "GET" and request.url.path.endswith("/image") and "/proctoring/snapshots/" in request.url.path)
+        ):
             return await call_next(request)
             
         client_ip = request.client.host if request.client else "unknown"

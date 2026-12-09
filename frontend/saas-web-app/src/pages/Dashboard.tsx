@@ -2,7 +2,13 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { apiClient, keycloak } from '../api/client';
 import SessionQR from '../SessionQR';
-import { useExamProctoring } from '../hooks/useExamProctoring';
+import {
+  useExamProctoring,
+  requestEntireScreenShare,
+  enterExamFullscreen,
+  exitExamFullscreen,
+  stopMediaStream,
+} from '../hooks/useExamProctoring';
 import { 
   LogOut, User, Activity, BookOpen, Terminal, CheckSquare, 
   Sparkles, Award, ShieldAlert, ChevronRight, Play, CheckCircle2, 
@@ -482,6 +488,9 @@ export const Dashboard: React.FC = () => {
   const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({});
   const [quizSubmitResult, setQuizSubmitResult] = useState<{ score: number; maxScore: number; graded: boolean } | null>(null);
   const submittingRef = useRef(false);
+  const [proctorStream, setProctorStream] = useState<MediaStream | null>(null);
+  const [proctorStartError, setProctorStartError] = useState('');
+  const [proctorStartingQuizId, setProctorStartingQuizId] = useState<string | null>(null);
 
   // --- REFERENCE MATERIALS & RESOURCES ---
   const [studentResources, setStudentResources] = useState<any[]>([]);
@@ -794,13 +803,27 @@ export const Dashboard: React.FC = () => {
     strikes: proctorStrikes,
     lastViolation: proctorViolation,
     autoSubmitted: proctorAutoSubmitted,
+    isFullscreen: proctorFullscreen,
+    isScreenShared: proctorScreenShared,
+    requestFullscreenAgain,
   } = useExamProctoring({
     enabled: examStarted && !!pickedQuiz,
     studentId: keycloak.subject || undefined,
     examId: pickedQuiz?.id,
     maxStrikes: 3,
-    onAutoSubmit: () => submitRealQuiz(),
+    screenStream: proctorStream,
+    requireFullscreen: true,
+    onAutoSubmit: () => submitRealQuiz(true),
   });
+
+  // Clean up screen-share stream and fullscreen whenever quiz ends or unmounts
+  useEffect(() => {
+    if (!examStarted && proctorStream) {
+      stopMediaStream(proctorStream);
+      setProctorStream(null);
+      exitExamFullscreen();
+    }
+  }, [examStarted, proctorStream]);
 
   // Helper: the student's enrolled course ids (scoping quizzes/assignments to
   // the courses they are actually enrolled in — the backend requires them).
@@ -1308,31 +1331,58 @@ export const Dashboard: React.FC = () => {
   };
 
   // --- REAL QUIZ TAKING (created by trainers/admins) ---
-  const startQuiz = (quiz: any) => {
+  const startQuiz = async (quiz: any) => {
     if (quiz.start_time && new Date(quiz.start_time) > new Date()) {
       return;
     }
     if (quiz.end_time && new Date(quiz.end_time) < new Date()) {
       return;
     }
-    setPickedQuiz(quiz);
-    setQuizQuestionIndex(0);
 
-    // OT-02: Check for existing draft in localStorage to restore answers on accidental refresh
-    let initialAnswers = {};
+    setProctorStartError('');
+    setProctorStartingQuizId(quiz.id);
     try {
-      const savedDraft = localStorage.getItem(`testDraft:${quiz.id}:${keycloak.subject || ''}`);
-      if (savedDraft) {
-        initialAnswers = JSON.parse(savedDraft) || {};
+      const { stream, error } = await requestEntireScreenShare();
+      if (error || !stream) {
+        setProctorStartError(error || 'Entire Screen sharing is required before starting this assessment.');
+        return;
       }
-    } catch { }
 
-    setQuizAnswers(initialAnswers);
-    setExamStarted(true);
-    setTimeLeft((quiz.duration_mins || 10) * 60);
-    setQuizSubmitResult(null);
-    setTestResult(null);
-    setSelectedOption('');
+      await enterExamFullscreen();
+
+      setProctorStream(stream);
+      setPickedQuiz(quiz);
+      setQuizQuestionIndex(0);
+
+      // OT-02: Check for existing draft in localStorage to restore answers on accidental refresh
+      let initialAnswers = {};
+      try {
+        const savedDraft = localStorage.getItem(`testDraft:${quiz.id}:${keycloak.subject || ''}`);
+        if (savedDraft) {
+          initialAnswers = JSON.parse(savedDraft) || {};
+        }
+      } catch { }
+
+      setQuizAnswers(initialAnswers);
+      setExamStarted(true);
+      setTimeLeft((quiz.duration_mins || 10) * 60);
+      setQuizSubmitResult(null);
+      setTestResult(null);
+      setSelectedOption('');
+    } finally {
+      setProctorStartingQuizId(null);
+    }
+  };
+
+  const handleReshareScreen = async () => {
+    const { stream, error } = await requestEntireScreenShare();
+    if (error || !stream) {
+      setProctorStartError(error || 'Please share your Entire Screen to continue.');
+      return;
+    }
+    setProctorStartError('');
+    setProctorStream(stream);
+    await requestFullscreenAgain();
   };
 
   const currentQuizQuestions = pickedQuiz?.questions || [];
@@ -1361,7 +1411,7 @@ export const Dashboard: React.FC = () => {
     return () => clearInterval(interval);
   }, [examStarted, pickedQuiz, quizAnswers]);
 
-  const submitRealQuiz = async () => {
+  const submitRealQuiz = async (isAutoSubmit = false) => {
     if (!pickedQuiz || submittingRef.current) return;
     submittingRef.current = true;
     try {
@@ -1371,7 +1421,7 @@ export const Dashboard: React.FC = () => {
         // service are summarized on the submission so trainers can review it.
         proctoring: {
           violation_count: proctorStrikes,
-          auto_submitted: proctorAutoSubmitted,
+          auto_submitted: isAutoSubmit || proctorAutoSubmitted,
           last_violation: proctorViolation,
         },
       });
@@ -1383,6 +1433,9 @@ export const Dashboard: React.FC = () => {
         graded: res.is_graded !== false,
       });
       setExamStarted(false);
+      stopMediaStream(proctorStream);
+      setProctorStream(null);
+      exitExamFullscreen();
       // Clean up test draft from localStorage upon successful submission
       try {
         localStorage.removeItem(`testDraft:${pickedQuiz.id}:${keycloak.subject || ''}`);
@@ -1397,12 +1450,20 @@ export const Dashboard: React.FC = () => {
       fetchOverviewStats();
     } catch (err: any) {
       const status = err?.response?.status;
-      alert(status === 409
+      const errMsg = status === 409
         ? 'You have already submitted this test — retakes are not allowed.'
-        : 'Failed to submit test: ' + (err?.response?.data?.message || err?.message));
+        : 'Failed to submit test: ' + (err?.response?.data?.message || err?.message);
+      if (!isAutoSubmit) {
+        alert(errMsg);
+      } else {
+        setQuizzesError(errMsg);
+      }
       if (status === 409) {
         setExamStarted(false);
         setPickedQuiz(null);
+        stopMediaStream(proctorStream);
+        setProctorStream(null);
+        exitExamFullscreen();
         fetchQuizzes();
       }
     } finally {
@@ -1410,10 +1471,10 @@ export const Dashboard: React.FC = () => {
     }
   };
 
-  // Auto-submit when the timer expires (submits the real quiz instead of hanging)
+  // Auto-submit whenever timer expires (even if 0 questions answered)
   useEffect(() => {
-    if (examStarted && timeLeft <= 0 && pickedQuiz && Object.keys(quizAnswers).length > 0) {
-      submitRealQuiz();
+    if (examStarted && timeLeft <= 0 && pickedQuiz) {
+      submitRealQuiz(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [examStarted, timeLeft]);
@@ -3261,6 +3322,20 @@ export const Dashboard: React.FC = () => {
                     </div>
                   )}
 
+                  {proctorStartError && (
+                    <div style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)', color: '#fcd34d', padding: '0.85rem 1rem', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <ShieldAlert size={16} style={{ flexShrink: 0 }} />
+                      <span>{proctorStartError}</span>
+                    </div>
+                  )}
+
+                  <div style={{ background: 'rgba(14,165,233,0.08)', border: '1px solid rgba(14,165,233,0.22)', color: '#bae6fd', padding: '0.75rem 1rem', borderRadius: '8px', marginBottom: '1.25rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <ShieldAlert size={16} style={{ flexShrink: 0, color: '#38bdf8' }} />
+                    <span>
+                      <strong>Proctoring Enabled:</strong> Starting an assessment automatically enables <strong>Fullscreen Mode</strong> and asks you to share your <strong>Entire Screen</strong>. Malpractice captures a screenshot and 3 strikes auto-submit the test.
+                    </span>
+                  </div>
+
                   {!quizzesLoading && !quizzesError && quizList.length === 0 && (
                     <div style={{ textAlign: 'center', padding: '3rem', border: '1px dashed rgba(255,255,255,0.08)', borderRadius: '0.75rem' }}>
                       <CheckSquare size={32} style={{ color: 'var(--text-secondary)', marginBottom: '1rem' }} />
@@ -3301,7 +3376,7 @@ export const Dashboard: React.FC = () => {
                         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                           <button
                             onClick={() => startQuiz(quiz)}
-                            disabled={isDisabled}
+                            disabled={isDisabled || proctorStartingQuizId === quiz.id}
                             style={{
                               border: 'none',
                               background: done ? 'rgba(255,255,255,0.06)' : (isExpired ? 'rgba(239,68,68,0.15)' : (isUpcoming ? 'rgba(56,189,248,0.15)' : 'linear-gradient(135deg, #0ea5e9, #0284c7)')),
@@ -3309,12 +3384,12 @@ export const Dashboard: React.FC = () => {
                               boxShadow: done || isExpired || isUpcoming ? 'none' : '0 4px 14px rgba(14, 165, 233, 0.35)',
                               padding: '0.5rem 1.25rem',
                               borderRadius: '8px',
-                              cursor: isDisabled ? 'not-allowed' : 'pointer',
+                              cursor: isDisabled || proctorStartingQuizId === quiz.id ? 'not-allowed' : 'pointer',
                               fontWeight: 700,
                               fontSize: '0.9rem'
                             }}
                           >
-                            {done ? 'Completed' : (isExpired ? 'Closed' : (isUpcoming ? 'Upcoming' : 'Start Online Test'))}
+                            {done ? 'Completed' : (isExpired ? 'Closed' : (isUpcoming ? 'Upcoming' : (proctorStartingQuizId === quiz.id ? 'Enabling Screen Share...' : 'Start Online Test')))}
                           </button>
                         </div>
                       </div>
@@ -3326,13 +3401,42 @@ export const Dashboard: React.FC = () => {
 
               {/* Quiz in progress */}
               {examStarted && pickedQuiz && currentQuizQuestion && (
-                <div>
+                <div style={{ position: 'relative' }}>
+                  {(!proctorScreenShared || !proctorFullscreen) && (
+                    <div style={{ position: 'absolute', inset: 0, zIndex: 20, background: 'rgba(15,23,42,0.95)', backdropFilter: 'blur(6px)', borderRadius: '1rem', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '2rem' }}>
+                      <ShieldAlert size={42} color="#f59e0b" style={{ marginBottom: '1rem' }} />
+                      <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '0.5rem', color: '#fff' }}>
+                        {!proctorScreenShared ? 'Screen Sharing Required to Continue' : 'Fullscreen Mode Required'}
+                      </h3>
+                      <p style={{ color: '#cbd5e1', maxWidth: '440px', fontSize: '0.9rem', marginBottom: '1.25rem' }}>
+                        {!proctorScreenShared
+                          ? `You stopped screen sharing (Strike ${proctorStrikes}/3). Share your Entire Screen to resume — 3 strikes will auto-submit your test.`
+                          : `You exited Fullscreen Mode (Strike ${proctorStrikes}/3). Return to Fullscreen to continue — 3 strikes will auto-submit your test.`}
+                      </p>
+                      {proctorStartError && (
+                        <p style={{ color: '#fca5a5', fontSize: '0.82rem', marginBottom: '0.75rem' }}>{proctorStartError}</p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={!proctorScreenShared ? handleReshareScreen : () => requestFullscreenAgain()}
+                        style={{ border: 'none', background: 'linear-gradient(135deg, #0ea5e9, #0284c7)', color: '#fff', padding: '0.7rem 1.5rem', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        {!proctorScreenShared ? 'Re-Share Entire Screen' : 'Return to Fullscreen'}
+                      </button>
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', padding: '0.45rem 0.75rem', borderRadius: '8px', background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.22)', fontSize: '0.78rem', color: '#6ee7b7' }}>
+                    <span>Proctoring Active · Fullscreen &amp; Screen Share Monitored</span>
+                    <span>Strikes: {proctorStrikes} / 3</span>
+                  </div>
+
                   {proctorStrikes > 0 && (
                     <div style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', color: '#fca5a5', padding: '0.75rem 1rem', borderRadius: '10px', marginBottom: '1.25rem', fontSize: '0.9rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                       <ShieldAlert size={16} style={{ flexShrink: 0 }} />
                       <span>
-                        Exam monitoring: {proctorStrikes} violation{proctorStrikes === 1 ? '' : 's'} detected
-                        {proctorViolation ? ` (${proctorViolation.event_type.replace(/_/g, ' ')})` : ''}. Do not switch tabs or leave this window — after 3 violations the quiz is auto-submitted.
+                        Exam monitoring: {proctorStrikes} / 3 strike{proctorStrikes === 1 ? '' : 's'} detected
+                        {proctorViolation ? ` (${proctorViolation.event_type.replace(/_/g, ' ')})` : ''}. Screenshot captured — after 3 violations the quiz is auto-submitted.
                       </span>
                     </div>
                   )}
@@ -3398,7 +3502,7 @@ export const Dashboard: React.FC = () => {
                       </button>
                     ) : (
                       <button
-                        onClick={submitRealQuiz}
+                        onClick={() => submitRealQuiz(false)}
                         style={{ border: 'none', background: 'var(--accent-emerald)', color: '#fff', padding: '0.65rem 1.5rem', borderRadius: '6px', cursor: 'pointer', fontWeight: 700 }}
                       >
                         Submit Quiz
@@ -4614,6 +4718,13 @@ export const Dashboard: React.FC = () => {
                       type={showStudentNewPass ? 'text' : 'password'}
                       value={studentNewPass}
                       onChange={(e) => setStudentNewPass(e.target.value)}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData.getData('text');
+                        if (pasted !== pasted.trim()) {
+                          e.preventDefault();
+                          setStudentNewPass(pasted.trim());
+                        }
+                      }}
                       placeholder="Enter new password"
                       style={{ width: '100%', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: '8px', padding: '0.75rem 2.5rem 0.75rem 0.85rem', color: '#fff', fontSize: '0.9rem' }}
                       required

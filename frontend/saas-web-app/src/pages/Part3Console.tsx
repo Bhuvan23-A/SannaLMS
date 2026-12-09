@@ -1,7 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Play, Sparkles, AlertTriangle, ShieldCheck, Clock, FileText, CheckCircle2, ChevronRight, RefreshCw, Upload, Users, Award, ArrowLeft, ShieldAlert } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { useExamProctoring } from '../hooks/useExamProctoring';
+import {
+  useExamProctoring,
+  requestEntireScreenShare,
+  enterExamFullscreen,
+  exitExamFullscreen,
+  stopMediaStream,
+} from '../hooks/useExamProctoring';
 
 export default function Part3Console() {
   const navigate = useNavigate();
@@ -101,18 +107,34 @@ export default function Part3Console() {
   });
   const [selectedOption, setSelectedOption] = useState<string>('');
   const [testResult, setTestResult] = useState<{ score: number; submittedAt: string } | null>(null);
+  const [proctorStream, setProctorStream] = useState<MediaStream | null>(null);
+  const [proctorStartError, setProctorStartError] = useState<string>('');
+  const [startingExam, setStartingExam] = useState<boolean>(false);
 
-  // Exam lockdown for the adaptive assessment: detect tab switches / focus
-  // loss, log to the Part-4 proctoring service, auto-submit after 3 strikes.
+  // Exam lockdown + screen-share screenshot capture for adaptive assessment:
+  // log to Part-4 proctoring service, capture JPEG on malpractice, auto-submit after 3 strikes.
   const {
     strikes: proctorStrikes,
     lastViolation: proctorViolation,
+    isFullscreen: proctorFullscreen,
+    isScreenShared: proctorScreenShared,
+    requestFullscreenAgain,
   } = useExamProctoring({
     enabled: examStarted,
     examId: 'adaptive-exam',
     maxStrikes: 3,
+    screenStream: proctorStream,
+    requireFullscreen: true,
     onAutoSubmit: () => handleFinishExam(),
   });
+
+  useEffect(() => {
+    if (!examStarted && proctorStream) {
+      stopMediaStream(proctorStream);
+      setProctorStream(null);
+      exitExamFullscreen();
+    }
+  }, [examStarted, proctorStream]);
 
   useEffect(() => {
     if (!examStarted || timeLeft <= 0) return;
@@ -122,13 +144,37 @@ export default function Part3Console() {
     return () => clearInterval(interval);
   }, [examStarted, timeLeft]);
 
-  const handleStartExam = () => {
-    setExamStarted(true);
-    setTimeLeft(300);
-    setCurrentScore(0);
-    setCurrentDifficulty('MEDIUM');
-    setSelectedOption('');
-    setTestResult(null);
+  const handleStartExam = async () => {
+    setProctorStartError('');
+    setStartingExam(true);
+    try {
+      const { stream, error } = await requestEntireScreenShare();
+      if (error || !stream) {
+        setProctorStartError(error || 'Entire Screen sharing is required before starting.');
+        return;
+      }
+      await enterExamFullscreen();
+      setProctorStream(stream);
+      setExamStarted(true);
+      setTimeLeft(300);
+      setCurrentScore(0);
+      setCurrentDifficulty('MEDIUM');
+      setSelectedOption('');
+      setTestResult(null);
+    } finally {
+      setStartingExam(false);
+    }
+  };
+
+  const handleReshareScreen = async () => {
+    const { stream, error } = await requestEntireScreenShare();
+    if (error || !stream) {
+      setProctorStartError(error || 'Please share your Entire Screen to continue.');
+      return;
+    }
+    setProctorStartError('');
+    setProctorStream(stream);
+    await requestFullscreenAgain();
   };
 
   const handleSubmitQuestion = () => {
@@ -188,6 +234,9 @@ export default function Part3Console() {
 
   const handleFinishExam = () => {
     setExamStarted(false);
+    stopMediaStream(proctorStream);
+    setProctorStream(null);
+    exitExamFullscreen();
     setTestResult({
       score: currentScore,
       submittedAt: new Date().toLocaleTimeString(),
@@ -544,10 +593,16 @@ export default function Part3Console() {
                 <Clock size={48} style={{ color: 'var(--accent-indigo)', marginBottom: '1rem' }} />
                 <h2 style={{ fontSize: '1.50rem', fontWeight: 700, marginBottom: '0.5rem' }}>Adaptive MCQ Testing Session</h2>
                 <p style={{ color: 'var(--text-secondary)', maxWidth: '500px', margin: '0 auto 1.5rem auto' }}>
-                  The engine will serve questions dynamically. Answering correctly scales difficulty up, while incorrect answers scale it down to match capacity.
+                  The engine will serve questions dynamically. Fullscreen Mode &amp; Entire Screen Sharing are enabled automatically — malpractice captures a screenshot and 3 strikes auto-submit.
                 </p>
+                {proctorStartError && (
+                  <div style={{ maxWidth: '500px', margin: '0 auto 1rem auto', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)', color: '#fcd34d', padding: '0.75rem 1rem', borderRadius: '0.5rem', fontSize: '0.85rem' }}>
+                    {proctorStartError}
+                  </div>
+                )}
                 <button
                   onClick={handleStartExam}
+                  disabled={startingExam}
                   style={{
                     background: 'var(--accent-indigo)',
                     color: '#fff',
@@ -555,11 +610,11 @@ export default function Part3Console() {
                     padding: '0.85rem 2.5rem',
                     borderRadius: '0.5rem',
                     fontWeight: 700,
-                    cursor: 'pointer',
+                    cursor: startingExam ? 'not-allowed' : 'pointer',
                     boxShadow: '0 4px 15px rgba(14, 165, 233, 0.45)',
                   }}
                 >
-                  START ASSESSMENT TEST
+                  {startingExam ? 'ENABLING SCREEN SHARE...' : 'START ASSESSMENT TEST'}
                 </button>
               </div>
             ) : testResult ? (
@@ -592,13 +647,34 @@ export default function Part3Console() {
                 </div>
               </div>
             ) : (
-              <div>
+              <div style={{ position: 'relative' }}>
+                {(!proctorScreenShared || !proctorFullscreen) && (
+                  <div style={{ position: 'absolute', inset: 0, zIndex: 20, background: 'rgba(15,23,42,0.95)', backdropFilter: 'blur(6px)', borderRadius: '0.75rem', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '2rem' }}>
+                    <ShieldAlert size={40} style={{ color: '#f59e0b', marginBottom: '0.75rem' }} />
+                    <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '0.5rem', color: '#fff' }}>
+                      {!proctorScreenShared ? 'Screen Sharing Required' : 'Fullscreen Mode Required'}
+                    </h3>
+                    <p style={{ color: '#cbd5e1', maxWidth: '420px', fontSize: '0.9rem', marginBottom: '1rem' }}>
+                      {!proctorScreenShared
+                        ? `You stopped screen sharing (Strike ${proctorStrikes}/3). Share Entire Screen to resume.`
+                        : `You exited Fullscreen Mode (Strike ${proctorStrikes}/3). Return to Fullscreen to continue.`}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={!proctorScreenShared ? handleReshareScreen : () => requestFullscreenAgain()}
+                      style={{ background: 'var(--accent-indigo)', color: '#fff', border: 'none', padding: '0.7rem 1.5rem', borderRadius: '0.5rem', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      {!proctorScreenShared ? 'Re-Share Entire Screen' : 'Return to Fullscreen'}
+                    </button>
+                  </div>
+                )}
+
                 {proctorStrikes > 0 && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(244,63,94,0.12)', border: '1px solid rgba(244,63,94,0.35)', color: 'var(--accent-rose)', padding: '0.75rem 1rem', borderRadius: '0.5rem', marginBottom: '1.5rem', fontSize: '0.9rem', fontWeight: 600 }}>
                     <ShieldAlert size={16} style={{ flexShrink: 0 }} />
                     <span>
-                      Exam monitoring: {proctorStrikes} violation{proctorStrikes === 1 ? '' : 's'} detected
-                      {proctorViolation ? ` (${proctorViolation.event_type.replace(/_/g, ' ')})` : ''}. Do not switch tabs or leave this window — after 3 violations the test is auto-submitted.
+                      Exam monitoring: {proctorStrikes} / 3 strike{proctorStrikes === 1 ? '' : 's'} detected
+                      {proctorViolation ? ` (${proctorViolation.event_type.replace(/_/g, ' ')})` : ''}. Screenshot captured — after 3 violations the test is auto-submitted.
                     </span>
                   </div>
                 )}

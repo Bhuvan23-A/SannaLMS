@@ -19,6 +19,7 @@ class Database:
         "placement_drives": [],
         "placement_applications": [],
         "proctoring_violations": [],
+        "proctoring_snapshots": [],
         "gamification": [],
         "badges": []
     }

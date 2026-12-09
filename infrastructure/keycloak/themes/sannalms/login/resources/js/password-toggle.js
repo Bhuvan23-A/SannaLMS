@@ -96,6 +96,65 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   }
 
+  function attachPasteTrim(input, isUsername) {
+    if (!input || input.dataset.pasteTrimmed) return;
+    input.dataset.pasteTrimmed = 'true';
+
+    input.addEventListener('paste', function (e) {
+      var cd = e.clipboardData || window.clipboardData;
+      if (!cd) return;
+      var raw = cd.getData('text');
+      if (typeof raw !== 'string') return;
+      var trimmed = raw.trim();
+      if (raw === trimmed) return;
+
+      e.preventDefault();
+      var val = input.value || '';
+      var start = typeof input.selectionStart === 'number' ? input.selectionStart : val.length;
+      var end = typeof input.selectionEnd === 'number' ? input.selectionEnd : val.length;
+      var nextVal = val.slice(0, start) + trimmed + val.slice(end);
+      if (start === 0 && end === val.length) {
+        nextVal = nextVal.trim();
+      }
+      input.value = nextVal;
+      var caret = Math.min(start + trimmed.length, nextVal.length);
+      if (typeof input.setSelectionRange === 'function') {
+        input.setSelectionRange(caret, caret);
+      }
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    if (isUsername) {
+      input.addEventListener('blur', function () {
+        var trimmed = (input.value || '').trim();
+        if (input.value !== trimmed) {
+          input.value = trimmed;
+        }
+      });
+    }
+  }
+
+  function initPasteTrim() {
+    document.querySelectorAll('input[type="password"], input[data-has-toggle="true"]').forEach(function (el) {
+      attachPasteTrim(el, false);
+    });
+    document.querySelectorAll('input#username, input[name="username"], input[type="email"]').forEach(function (el) {
+      attachPasteTrim(el, true);
+    });
+    document.querySelectorAll('form').forEach(function (form) {
+      if (form.dataset.submitTrimmed) return;
+      form.dataset.submitTrimmed = 'true';
+      form.addEventListener('submit', function () {
+        form.querySelectorAll('input#username, input[name="username"], input[type="email"]').forEach(function (u) {
+          if (u.value) u.value = u.value.trim();
+        });
+      });
+    });
+  }
+
   initPasswordToggles();
+  initPasteTrim();
   setTimeout(initPasswordToggles, 500);
+  setTimeout(initPasteTrim, 500);
 });

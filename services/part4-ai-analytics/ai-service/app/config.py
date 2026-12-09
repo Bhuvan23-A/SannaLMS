@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     # Base Verification URL for Certificates
     CERTIFICATE_VERIFY_BASE_URL: str = os.getenv("CERT_VERIFY_URL", "http://localhost:8000/api/placements/verify-certificate")
 
+    # MinIO Object Storage (Proctoring Screenshots)
+    MINIO_ENDPOINT: str = os.getenv("MINIO_ENDPOINT", "minio")
+    MINIO_PORT: int = int(os.getenv("MINIO_PORT", 9000))
+    MINIO_ACCESS_KEY: str = os.getenv("MINIO_ACCESS_KEY", "admin")
+    MINIO_SECRET_KEY: str = os.getenv("MINIO_SECRET_KEY", "minioadmin")
+    MINIO_BUCKET: str = os.getenv("MINIO_BUCKET", "proctoring-snapshots")
+    MINIO_SECURE: bool = os.getenv("MINIO_SECURE", "false").lower() == "true"
+
     class Config:
         env_file = ".env"
         extra = "ignore"

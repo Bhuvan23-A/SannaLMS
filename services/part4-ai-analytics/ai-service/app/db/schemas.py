@@ -119,6 +119,14 @@ class ProctoringViolationCreate(BaseModel):
     timestamp: Optional[str] = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     details: Optional[Dict[str, Any]] = None
 
+class ProctoringSnapshotCreate(BaseModel):
+    student_id: str
+    exam_id: str
+    event_type: str = "malpractice"
+    image_base64: str
+    timestamp: Optional[str] = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    details: Optional[Dict[str, Any]] = None
+
 # Day 10: RAG AI Tutor Query
 class TutorQueryRequest(BaseModel):
     student_query: str

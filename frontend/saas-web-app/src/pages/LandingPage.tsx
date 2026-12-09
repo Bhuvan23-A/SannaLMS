@@ -193,6 +193,13 @@ export const LandingPage: React.FC = () => {
                         type={showNewPass ? 'text' : 'password'}
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
+                        onPaste={(e) => {
+                          const pasted = e.clipboardData.getData('text');
+                          if (pasted !== pasted.trim()) {
+                            e.preventDefault();
+                            setNewPassword(pasted.trim());
+                          }
+                        }}
                         placeholder="Enter new password (min 6 characters)"
                         style={{ width: '100%', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', padding: '0.75rem 2.5rem 0.75rem 0.85rem', color: '#fff', fontSize: '0.9rem' }}
                         minLength={6}

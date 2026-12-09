@@ -25,7 +25,8 @@ import {
   Eye,
   Search,
   Check,
-  ChevronRight
+  ChevronRight,
+  Camera
 } from 'lucide-react';
 
 function safeParseOptions(raw: any): any[] {
@@ -69,6 +70,8 @@ const VIOLATION_LABELS: Record<string, string> = {
   right_click_attempt: 'Right Click',
   devtools_attempt: 'DevTools Attempt',
   mobile_device_detected: 'Mobile Device Detected',
+  fullscreen_exit: 'Fullscreen Exit',
+  screen_share_stopped: 'Screen Share Stopped',
   multiple_faces: 'Multiple Faces Detected',
   no_face: 'No Face Detected',
 };
@@ -157,6 +160,8 @@ export default function QuizzesPage() {
   const [submissionsQuizDetail, setSubmissionsQuizDetail] = useState<any>(null);
   const [submissionsEnrolledIds, setSubmissionsEnrolledIds] = useState<string[]>([]);
   const [submissionsViolations, setSubmissionsViolations] = useState<Record<string, any[]>>({});
+  const [submissionsSnapshots, setSubmissionsSnapshots] = useState<Record<string, any[]>>({});
+  const [lightboxSnap, setLightboxSnap] = useState<any | null>(null);
   const [submissionsData, setSubmissionsData] = useState<any[]>([]);
   const [submissionsQuestions, setSubmissionsQuestions] = useState<any[]>([]);
   const [submissionsLoading, setSubmissionsLoading] = useState(false);
@@ -690,9 +695,10 @@ export default function QuizzesPage() {
     setSubmissionsLoading(true);
     try {
       const localQuiz = quizzes.find((x: any) => x.id === quizId);
-      const [d, procRes] = await Promise.all([
+      const [d, procRes, snapRes] = await Promise.all([
         fetchApi(`/api/v1/quizzes/${quizId}/submissions`),
         fetchApi(`/api/v1/proctoring/violations?exam_id=${encodeURIComponent(quizId)}`).catch(() => ({ violations: [] })),
+        fetchApi(`/api/v1/proctoring/snapshots?exam_id=${encodeURIComponent(quizId)}`).catch(() => ({ snapshots: [] })),
       ]);
 
       const groupedViolations: Record<string, any[]> = {};
@@ -704,6 +710,16 @@ export default function QuizzesPage() {
         groupedViolations[sid].push(v);
       });
       setSubmissionsViolations(groupedViolations);
+
+      const groupedSnapshots: Record<string, any[]> = {};
+      const sList = Array.isArray(snapRes?.snapshots) ? snapRes.snapshots : [];
+      sList.forEach((s: any) => {
+        const sid = String(s?.student_id || '');
+        if (!sid) return;
+        if (!groupedSnapshots[sid]) groupedSnapshots[sid] = [];
+        groupedSnapshots[sid].push(s);
+      });
+      setSubmissionsSnapshots(groupedSnapshots);
 
       const quizMeta = d?.quiz || localQuiz || null;
       setSubmissionsQuizDetail(quizMeta);
@@ -739,6 +755,7 @@ export default function QuizzesPage() {
       setSubmissionsQuizDetail(null);
       setSubmissionsEnrolledIds([]);
       setSubmissionsViolations({});
+      setSubmissionsSnapshots({});
     } finally { setSubmissionsLoading(false); }
   };
 
@@ -1385,23 +1402,57 @@ Sl.no,Candidate ID,Candidate Name,Candidate Email,Group,Unique ID,Assessment Sta
                       const group = u?.branch || u?.department || '';
 
                       if (!sub) {
+                        const absentViols = submissionsViolations[uid] || [];
+                        const absentSnaps = submissionsSnapshots[uid] || [];
+                        const apiBase = process.env.NEXT_PUBLIC_API_URL || '';
                         return (
-                          <div key={`absent-${uid}`} style={{ padding: '10px 14px', background: 'rgba(244,63,94,0.04)', borderRadius: '8px', border: '1px solid rgba(244,63,94,0.15)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                            <div>
-                              <div style={{ fontSize: '13px', fontWeight: 600, color: '#fff' }}>
-                                <span style={{ color: 'var(--text-secondary)', marginRight: '8px', fontSize: '12px' }}>#{slNo}</span>
-                                {nameOf(uid)}
-                                {email && <span style={{ color: 'var(--text-secondary)', marginLeft: '8px', fontSize: '12px', fontWeight: 400 }}>({email})</span>}
-                              </div>
-                              {group && (
-                                <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                                  {group}
+                          <div key={`absent-${uid}`} style={{ padding: '10px 14px', background: 'rgba(244,63,94,0.04)', borderRadius: '8px', border: '1px solid rgba(244,63,94,0.15)' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                              <div>
+                                <div style={{ fontSize: '13px', fontWeight: 600, color: '#fff' }}>
+                                  <span style={{ color: 'var(--text-secondary)', marginRight: '8px', fontSize: '12px' }}>#{slNo}</span>
+                                  {nameOf(uid)}
+                                  {email && <span style={{ color: 'var(--text-secondary)', marginLeft: '8px', fontSize: '12px', fontWeight: 400 }}>({email})</span>}
                                 </div>
-                              )}
+                                {(group || absentViols.length > 0) && (
+                                  <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                    {group && <span>{group}</span>}
+                                    {absentViols.length > 0 && (
+                                      <span style={{ color: '#fbbf24', fontWeight: 600 }}>
+                                        · Entered Exam ({absentViols.length} Violation{absentViols.length === 1 ? '' : 's'})
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                              <span style={{ fontSize: '11px', padding: '3px 10px', borderRadius: '999px', background: absentViols.length > 0 ? 'rgba(245,158,11,0.14)' : 'rgba(244,63,94,0.14)', border: absentViols.length > 0 ? '1px solid rgba(245,158,11,0.35)' : '1px solid rgba(244,63,94,0.35)', color: absentViols.length > 0 ? '#fcd34d' : '#fb7185', fontWeight: 600 }}>
+                                {absentViols.length > 0 ? 'Exited Without Submit' : 'Absent'}
+                              </span>
                             </div>
-                            <span style={{ fontSize: '11px', padding: '3px 10px', borderRadius: '999px', background: 'rgba(244,63,94,0.14)', border: '1px solid rgba(244,63,94,0.35)', color: '#fb7185', fontWeight: 600 }}>
-                              Absent
-                            </span>
+                            {absentSnaps.length > 0 && (
+                              <div style={{ marginTop: '8px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                {absentSnaps.map((snap: any, sIdx: number) => {
+                                  const imgUrl = `${apiBase}${snap.image_url}`;
+                                  return (
+                                    <button
+                                      key={snap.snapshot_id || sIdx}
+                                      type="button"
+                                      onClick={() => setLightboxSnap({ ...snap, fullUrl: imgUrl, studentName: nameOf(uid) })}
+                                      style={{ background: 'rgba(0,0,0,0.45)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '6px', padding: '4px', cursor: 'pointer', textAlign: 'left', width: '140px' }}
+                                    >
+                                      <img
+                                        src={imgUrl}
+                                        alt={formatViolationEventLabel(snap.event_type)}
+                                        style={{ width: '100%', height: '78px', objectFit: 'cover', borderRadius: '4px', display: 'block' }}
+                                      />
+                                      <div style={{ fontSize: '10px', fontWeight: 700, color: '#fcd34d', marginTop: '3px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                        {formatViolationEventLabel(snap.event_type)}
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
                         );
                       }
@@ -1409,6 +1460,8 @@ Sl.no,Candidate ID,Candidate Name,Candidate Email,Group,Unique ID,Assessment Sta
                       const isExpanded = expandedSubId === sub.id;
                       const hasScore = sub.score !== null && sub.score !== undefined;
                       const vSummary = formatViolationSummary(sub, submissionsViolations[uid] || []);
+                      const userSnaps = submissionsSnapshots[uid] || [];
+                      const apiBase = process.env.NEXT_PUBLIC_API_URL || '';
 
                       return (
                         <div key={sub.id} style={{ padding: '12px 14px', background: 'rgba(0,0,0,0.3)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
@@ -1424,6 +1477,11 @@ Sl.no,Candidate ID,Candidate Name,Candidate Email,Group,Unique ID,Assessment Sta
                                 {vSummary.count > 0 && (
                                   <span style={{ color: '#fbbf24', fontWeight: 600 }}>
                                     · {vSummary.text}
+                                  </span>
+                                )}
+                                {userSnaps.length > 0 && (
+                                  <span style={{ color: '#38bdf8', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                    · <Camera size={11} /> {userSnaps.length} Screenshot{userSnaps.length === 1 ? '' : 's'}
                                   </span>
                                 )}
                               </div>
@@ -1443,9 +1501,41 @@ Sl.no,Candidate ID,Candidate Name,Candidate Email,Group,Unique ID,Assessment Sta
                             </div>
                           </div>
 
-                          {/* Expanded Submission Answers and Grade Form */}
+                          {/* Expanded Submission Answers, Proctoring Screenshots & Grade Form */}
                           {isExpanded && (
                             <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                              {userSnaps.length > 0 && (
+                                <div style={{ marginBottom: '14px', background: 'rgba(245,158,11,0.06)', border: '1px solid rgba(245,158,11,0.22)', borderRadius: '8px', padding: '10px 12px' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#fbbf24', marginBottom: '8px' }}>
+                                    <Camera size={13} /> Proctoring Malpractice Screenshots ({userSnaps.length})
+                                  </div>
+                                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                                    {userSnaps.map((snap: any, sIdx: number) => {
+                                      const imgUrl = `${apiBase}${snap.image_url}`;
+                                      return (
+                                        <button
+                                          key={snap.snapshot_id || sIdx}
+                                          type="button"
+                                          onClick={() => setLightboxSnap({ ...snap, fullUrl: imgUrl, studentName: nameOf(sub.user_id) })}
+                                          style={{ background: 'rgba(0,0,0,0.45)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '6px', padding: '4px', cursor: 'pointer', textAlign: 'left', width: '165px' }}
+                                        >
+                                          <img
+                                            src={imgUrl}
+                                            alt={formatViolationEventLabel(snap.event_type)}
+                                            style={{ width: '100%', height: '94px', objectFit: 'cover', borderRadius: '4px', display: 'block' }}
+                                          />
+                                          <div style={{ fontSize: '10px', fontWeight: 700, color: '#fcd34d', marginTop: '4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                            {formatViolationEventLabel(snap.event_type)}
+                                          </div>
+                                          <div style={{ fontSize: '9.5px', color: 'var(--text-secondary)' }}>
+                                            {snap.timestamp ? new Date(snap.timestamp).toLocaleTimeString() : '—'}
+                                          </div>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
                               <h5 style={{ fontSize: '12px', fontWeight: 700, margin: '0 0 8px 0', color: 'var(--accent-color)' }}>Student Responses:</h5>
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
                                 {submissionsQuestions.map((qq: any, qIdx: number) => {
@@ -1525,6 +1615,41 @@ Sl.no,Candidate ID,Candidate Name,Candidate Email,Group,Unique ID,Assessment Sta
           </div>
         ))}
       </div>
+
+      {lightboxSnap && (
+        <div
+          onClick={() => setLightboxSnap(null)}
+          style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ background: '#0f172a', border: '1px solid rgba(255,255,255,0.16)', borderRadius: '12px', maxWidth: '960px', width: '100%', padding: '16px', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: '#fff' }}>
+                  {lightboxSnap.studentName} — {formatViolationEventLabel(lightboxSnap.event_type)}
+                </div>
+                <div style={{ fontSize: '12px', color: '#94a3b8' }}>
+                  Captured: {lightboxSnap.timestamp ? new Date(lightboxSnap.timestamp).toLocaleString() : '—'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightboxSnap(null)}
+                style={{ background: 'rgba(255,255,255,0.08)', border: 'none', color: '#fff', width: '32px', height: '32px', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <img
+              src={lightboxSnap.fullUrl}
+              alt={formatViolationEventLabel(lightboxSnap.event_type)}
+              style={{ width: '100%', maxHeight: '75vh', objectFit: 'contain', borderRadius: '8px', background: '#000' }}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

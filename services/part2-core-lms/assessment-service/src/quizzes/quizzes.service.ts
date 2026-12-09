@@ -384,10 +384,12 @@ export class QuizzesService {
       throw new ConflictException('You have already submitted this quiz — retakes are not allowed.');
     }
 
-    // 2. Check schedule: block submissions after end_time
+    // 2. Check schedule: allow a 120s grace window past end_time so timer-expiry
+    // and 3-strike auto-submits initiated right before window close succeed.
     const quiz = await this.prisma.quiz.findUnique({ where: { id: quizId } });
     if (!quiz) throw new NotFoundException('Quiz not found');
-    if (quiz.end_time && new Date(quiz.end_time) < new Date()) {
+    const graceMs = 120 * 1000;
+    if (quiz.end_time && new Date(quiz.end_time).getTime() + graceMs < Date.now()) {
       throw new BadRequestException('This quiz has ended and no longer accepts submissions.');
     }
     if (quiz.start_time && new Date(quiz.start_time) > new Date()) {

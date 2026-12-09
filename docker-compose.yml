@@ -247,10 +247,18 @@ services:
       # every restart (#fix).
       - MONGODB_URL=mongodb://mongodb:27017
       - DATABASE_NAME=lms_production_db
+      # MinIO object storage for malpractice proctoring screenshots
+      - MINIO_ENDPOINT=minio
+      - MINIO_PORT=9000
+      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-admin}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-minioadmin}
+      - MINIO_BUCKET=proctoring-snapshots
+      - MINIO_SECURE=false
     depends_on:
       - postgres
       - redis
       - mongodb
+      - minio
 
   # MongoDB backing the Part-4 AI service (analytics, placements, gamification).
   mongodb:
