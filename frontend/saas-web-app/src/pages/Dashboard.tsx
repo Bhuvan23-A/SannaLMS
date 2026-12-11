@@ -19,6 +19,30 @@ import {
 } from 'lucide-react';
 import { getBrandConfig } from '../utils/branding';
 
+// Deterministic per-student Fisher-Yates shuffle so every student receives a
+// different question order while preserving their own order on page refresh.
+function shuffleQuestionsForStudent(questions: any[], seedKey: string): any[] {
+  const list = Array.isArray(questions) ? [...questions] : [];
+  if (list.length <= 1) return list;
+  let h = 2166136261;
+  for (let i = 0; i < seedKey.length; i++) {
+    h ^= seedKey.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  let state = h >>> 0;
+  const rand = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
 // Edulateral CodeLab starter templates (CL-009: Python, C, C++, Java, JavaScript, and SQL)
 const LANGUAGE_TEMPLATES: Record<'python' | 'c' | 'cpp' | 'java' | 'javascript' | 'sql', string> = {
   python: `# Write your Python solution here
@@ -486,7 +510,7 @@ export const Dashboard: React.FC = () => {
   const [pickedQuiz, setPickedQuiz] = useState<any>(null);
   const [quizQuestionIndex, setQuizQuestionIndex] = useState(0);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({});
-  const [quizSubmitResult, setQuizSubmitResult] = useState<{ score: number; maxScore: number; graded: boolean } | null>(null);
+  const [quizSubmitResult, setQuizSubmitResult] = useState<{ score: number; maxScore: number; graded: boolean; lockedForMalpractice?: boolean } | null>(null);
   const submittingRef = useRef(false);
   const [proctorStream, setProctorStream] = useState<MediaStream | null>(null);
   const [proctorStartError, setProctorStartError] = useState('');
@@ -813,7 +837,7 @@ export const Dashboard: React.FC = () => {
     maxStrikes: 3,
     screenStream: proctorStream,
     requireFullscreen: true,
-    onAutoSubmit: () => submitRealQuiz(true),
+    onAutoSubmit: () => submitRealQuiz(true, 'malpractice'),
   });
 
   // Clean up screen-share stream and fullscreen whenever quiz ends or unmounts
@@ -1350,8 +1374,14 @@ export const Dashboard: React.FC = () => {
 
       await enterExamFullscreen();
 
+      const shuffledQuestions = shuffleQuestionsForStudent(
+        quiz.questions || [],
+        `${quiz.id}:${keycloak.subject || ''}`,
+      );
+      const quizForAttempt = { ...quiz, questions: shuffledQuestions };
+
       setProctorStream(stream);
-      setPickedQuiz(quiz);
+      setPickedQuiz(quizForAttempt);
       setQuizQuestionIndex(0);
 
       // OT-02: Check for existing draft in localStorage to restore answers on accidental refresh
@@ -1363,9 +1393,14 @@ export const Dashboard: React.FC = () => {
         }
       } catch { }
 
+      const durationSecs = (quiz.duration_mins || 10) * 60;
+      const secsToDeadline = quiz.end_time
+        ? Math.max(1, Math.floor((new Date(quiz.end_time).getTime() - Date.now()) / 1000))
+        : durationSecs;
+
       setQuizAnswers(initialAnswers);
       setExamStarted(true);
-      setTimeLeft((quiz.duration_mins || 10) * 60);
+      setTimeLeft(Math.min(durationSecs, secsToDeadline));
       setQuizSubmitResult(null);
       setTestResult(null);
       setSelectedOption('');
@@ -1411,9 +1446,10 @@ export const Dashboard: React.FC = () => {
     return () => clearInterval(interval);
   }, [examStarted, pickedQuiz, quizAnswers]);
 
-  const submitRealQuiz = async (isAutoSubmit = false) => {
+  const submitRealQuiz = async (isAutoSubmit = false, autoReason?: 'timer' | 'malpractice') => {
     if (!pickedQuiz || submittingRef.current) return;
     submittingRef.current = true;
+    const isMalpracticeLock = autoReason === 'malpractice' || proctorAutoSubmitted;
     try {
       const response = await apiClient.post(`/quizzes/${pickedQuiz.id}/submit`, {
         answers: quizAnswers,
@@ -1431,6 +1467,7 @@ export const Dashboard: React.FC = () => {
         score: res.score ?? 0,
         maxScore,
         graded: res.is_graded !== false,
+        lockedForMalpractice: isMalpracticeLock,
       });
       setExamStarted(false);
       stopMediaStream(proctorStream);
@@ -1471,10 +1508,12 @@ export const Dashboard: React.FC = () => {
     }
   };
 
-  // Auto-submit whenever timer expires (even if 0 questions answered)
+  // Auto-submit whenever student timer expires OR hard quiz end_time deadline is reached
   useEffect(() => {
-    if (examStarted && timeLeft <= 0 && pickedQuiz) {
-      submitRealQuiz(true);
+    if (!examStarted || !pickedQuiz) return;
+    const deadlinePassed = pickedQuiz.end_time && Date.now() >= new Date(pickedQuiz.end_time).getTime();
+    if (timeLeft <= 0 || deadlinePassed) {
+      submitRealQuiz(true, 'timer');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [examStarted, timeLeft]);
@@ -3363,7 +3402,7 @@ export const Dashboard: React.FC = () => {
                         <div>
                           <h4 style={{ fontSize: '1rem', fontWeight: 700 }}>
                             {quiz.title}
-                            {done && <span style={{ marginLeft: '8px', fontSize: '0.75rem', fontWeight: 700, color: '#10b981', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.25)', padding: '2px 8px', borderRadius: '10px' }}>{done.score != null ? (done.maxScore ? ` Completed ${done.score}/${done.maxScore}` : ` Completed ${done.score}`) : ' Submitted'}</span>}
+                            {done && <span style={{ marginLeft: '8px', fontSize: '0.75rem', fontWeight: 700, color: '#10b981', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.25)', padding: '2px 8px', borderRadius: '10px' }}>Completed</span>}
                             {!done && isExpired && <span style={{ marginLeft: '8px', fontSize: '0.75rem', fontWeight: 700, color: '#f87171', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.25)', padding: '2px 8px', borderRadius: '10px' }}>Closed</span>}
                             {!done && !isExpired && isUpcoming && <span style={{ marginLeft: '8px', fontSize: '0.75rem', fontWeight: 700, color: '#38bdf8', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.25)', padding: '2px 8px', borderRadius: '10px' }}>Upcoming</span>}
                           </h4>
@@ -3512,22 +3551,33 @@ export const Dashboard: React.FC = () => {
                 </div>
               )}
 
-              {/* Quiz result */}
+              {/* Quiz result / Malpractice lock screen (marks hidden from students) */}
               {quizSubmitResult && (
                 <div style={{ textAlign: 'center' }}>
-                  <div style={{ background: 'rgba(99,102,241,0.1)', padding: '1rem', borderRadius: '50%', width: '70px', height: '70px', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
-                    <Award size={36} color="var(--accent-indigo)" />
+                  <div style={{
+                    background: quizSubmitResult.lockedForMalpractice ? 'rgba(239,68,68,0.12)' : 'rgba(99,102,241,0.1)',
+                    border: quizSubmitResult.lockedForMalpractice ? '1px solid rgba(239,68,68,0.35)' : 'none',
+                    padding: '1rem',
+                    borderRadius: '50%',
+                    width: '70px',
+                    height: '70px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    margin: '0 auto 1.5rem'
+                  }}>
+                    {quizSubmitResult.lockedForMalpractice
+                      ? <Lock size={34} color="#f87171" />
+                      : <Award size={36} color="var(--accent-indigo)" />}
                   </div>
-                  <h2 style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>Quiz Submitted!</h2>
-                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', marginBottom: '1.5rem' }}>
-                    {quizSubmitResult.graded
-                      ? 'Your answers were auto-graded and recorded in the gradebook.'
-                      : 'Your answers were saved — the trainer will grade them manually.'}
+                  <h2 style={{ fontSize: '1.5rem', marginBottom: '0.5rem', color: quizSubmitResult.lockedForMalpractice ? '#fca5a5' : '#fff' }}>
+                    {quizSubmitResult.lockedForMalpractice ? 'Assessment Locked — Malpractice Detected' : 'Quiz Submitted!'}
+                  </h2>
+                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', marginBottom: '2rem', maxWidth: '480px', marginLeft: 'auto', marginRight: 'auto' }}>
+                    {quizSubmitResult.lockedForMalpractice
+                      ? 'Your test has been locked and auto-submitted after reaching 3/3 proctoring violations. All responses attempted prior to the lock have been recorded.'
+                      : 'Your responses have been recorded successfully.'}
                   </p>
-                  <div style={{ background: 'rgba(255,255,255,0.02)', padding: '1rem 2rem', borderRadius: '8px', display: 'inline-block', border: '1px solid rgba(255,255,255,0.04)', marginBottom: '2rem' }}>
-                    <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Your Score:</span>
-                    <h3 style={{ fontSize: '2rem', color: 'var(--accent-cyan)' }}>{quizSubmitResult.score} / {quizSubmitResult.maxScore}</h3>
-                  </div>
                   <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap' }}>
                     <button onClick={() => { setQuizSubmitResult(null); setPickedQuiz(null); fetchQuizzes(); }} style={{ border: 'none', background: 'rgba(255,255,255,0.08)', color: '#fff', padding: '0.75rem 1.5rem', borderRadius: '8px', cursor: 'pointer', fontWeight: 700 }}>
                       Back to Quizzes

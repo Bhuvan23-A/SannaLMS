@@ -143,6 +143,7 @@ export function useExamProctoring({
   const autoSubmittedRef = useRef(false);
   const startedAtRef = useRef(0);
   const lastFocusStrikeAtRef = useRef(0);
+  const lastEventAtRef = useRef<Record<string, number>>({});
   const hiddenVideoRef = useRef<HTMLVideoElement | null>(null);
   const cbRef = useRef({ onAutoSubmit, onViolation });
   cbRef.current = { onAutoSubmit, onViolation };
@@ -235,13 +236,30 @@ export function useExamProctoring({
     (eventType: string, details: Record<string, any> = {}) => {
       if (!enabled || autoSubmittedRef.current) return;
 
-      // Coalesce paired visibilitychange + blur firing within 600ms of a single Alt+Tab
-      if (eventType === 'tab_switch' || eventType === 'window_blur') {
-        const now = Date.now();
-        if (now - lastFocusStrikeAtRef.current < 600) {
+      const now = Date.now();
+      // Coalesce focus/share transitions firing within 1000ms (e.g. Alt+Tab or clicking Stop Sharing)
+      if (
+        eventType === 'tab_switch' ||
+        eventType === 'window_blur' ||
+        eventType === 'screen_share_stopped'
+      ) {
+        if (now - lastFocusStrikeAtRef.current < 1000) {
           return;
         }
         lastFocusStrikeAtRef.current = now;
+      } else if (
+        eventType === 'right_click_attempt' ||
+        eventType === 'copy_attempt' ||
+        eventType === 'cut_attempt' ||
+        eventType === 'paste_attempt' ||
+        eventType === 'devtools_attempt'
+      ) {
+        // Prevent accidental rapid double right-clicks / key repeats from burning 2 strikes at once
+        const prev = lastEventAtRef.current[eventType] || 0;
+        if (now - prev < 1500) {
+          return;
+        }
+        lastEventAtRef.current[eventType] = now;
       }
 
       const deviceType = isMobileDevice() ? 'mobile' : 'desktop';
@@ -279,6 +297,7 @@ export function useExamProctoring({
     if (!enabled) return;
     startedAtRef.current = Date.now();
     lastFocusStrikeAtRef.current = 0;
+    lastEventAtRef.current = {};
     autoSubmittedRef.current = false;
     strikesRef.current = 0;
     setStrikes(0);
