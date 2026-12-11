@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { KeycloakAdminService } from '../keycloak-admin.service';
 import * as crypto from 'crypto';
@@ -557,6 +557,59 @@ export class UsersService {
       success: true,
       message: `Role successfully updated to ${lmsRole}`,
       role: lmsRole,
+    };
+  }
+
+  /**
+   * Permanently delete a single user from Keycloak and the college-service directory.
+   */
+  async deleteUser(
+    targetUserId: string,
+    caller: { userId?: string; tenantId?: string; isSuperAdmin?: boolean } = {},
+  ) {
+    if (!targetUserId) throw new BadRequestException('Target user ID is required');
+    if (caller.userId && caller.userId === targetUserId) {
+      throw new BadRequestException('You cannot delete your own active account.');
+    }
+
+    const lmsUser = await this.prisma.extendedClient.user.findFirst({
+      where: { id: targetUserId },
+    });
+    const roleLinks = await this.prisma.extendedClient.userRole.findMany({
+      where: { user_id: targetUserId },
+    });
+
+    if (!caller.isSuperAdmin) {
+      if (roleLinks.some((r: any) => r.role === 'SUPER_ADMIN')) {
+        throw new ForbiddenException('College Admins cannot delete a Super Admin account.');
+      }
+      if (lmsUser && caller.tenantId && lmsUser.tenant_id !== caller.tenantId) {
+        throw new ForbiddenException('You can only delete users within your own institution.');
+      }
+    }
+
+    let keycloakId = targetUserId;
+    const kcUser = await this.keycloak.getUser(targetUserId).catch(() => null);
+    if (!kcUser && lmsUser?.email) {
+      const found = await this.keycloak.findUserByEmail(lmsUser.email).catch(() => null);
+      if (found?.id) keycloakId = found.id;
+    }
+
+    if (keycloakId) {
+      await this.keycloak.deleteUser(keycloakId);
+    }
+
+    await this.prisma.extendedClient.userRole.deleteMany({
+      where: { user_id: targetUserId },
+    });
+    await this.prisma.extendedClient.user.deleteMany({
+      where: { id: targetUserId },
+    });
+
+    return {
+      success: true,
+      deleted_id: targetUserId,
+      message: `User ${lmsUser?.email || targetUserId} deleted permanently.`,
     };
   }
 

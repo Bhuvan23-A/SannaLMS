@@ -6,7 +6,7 @@ import { useRole } from '@/hooks/useRole';
 import { 
   Users, Key, Search, Building2, Shield, Eye, EyeOff, Lock, 
   RefreshCw, Check, X, UserPlus, UserCheck, AlertCircle, Copy,
-  ArrowUpDown, ChevronLeft, ChevronRight
+  ArrowUpDown, ChevronLeft, ChevronRight, Trash2
 } from 'lucide-react';
 
 export default function UsersDirectoryPage() {
@@ -41,6 +41,34 @@ export default function UsersDirectoryPage() {
   const [roleUpdating, setRoleUpdating] = useState(false);
   const [roleSuccess, setRoleSuccess] = useState('');
   const [roleError, setRoleError] = useState('');
+
+  // Delete user modal state
+  const [deleteModalUser, setDeleteModalUser] = useState<any | null>(null);
+  const [deletingUser, setDeletingUser] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const currentUserId = typeof window !== 'undefined' ? localStorage.getItem('userId') || '' : '';
+
+  const openDeleteModal = (user: any) => {
+    setDeleteModalUser(user);
+    setDeleteError('');
+  };
+
+  const handleDeleteUser = async () => {
+    if (!deleteModalUser) return;
+    setDeletingUser(true);
+    setDeleteError('');
+    try {
+      await fetchApi(`/api/v1/users/${encodeURIComponent(deleteModalUser.id)}`, {
+        method: 'DELETE',
+      });
+      setUsers((prev) => prev.filter((item) => item.id !== deleteModalUser.id));
+      setDeleteModalUser(null);
+    } catch (err: any) {
+      setDeleteError(err?.message || 'Failed to delete user');
+    } finally {
+      setDeletingUser(false);
+    }
+  };
 
   useEffect(() => {
     loadData();
@@ -392,6 +420,17 @@ export default function UsersDirectoryPage() {
                           >
                             <Key size={13} /> Reset Password
                           </button>
+                          {u.id !== currentUserId && !(isCollegeAdmin && u.role === 'SUPER_ADMIN') && (
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ fontSize: '12px', padding: '6px 10px', display: 'inline-flex', alignItems: 'center', gap: '5px', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)', color: '#f87171', borderRadius: '6px', cursor: 'pointer', fontWeight: 600 }}
+                              onClick={() => openDeleteModal(u)}
+                              title="Delete User"
+                            >
+                              <Trash2 size={13} /> Delete
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -701,6 +740,61 @@ export default function UsersDirectoryPage() {
                 </div>
               )}
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete User Confirmation Modal */}
+      {deleteModalUser && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem' }}>
+          <div style={{ background: '#07152b', border: '1px solid rgba(239, 68, 68, 0.35)', borderRadius: '1.25rem', width: '100%', maxWidth: '440px', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.9)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1.25rem 1.5rem', borderBottom: '1px solid rgba(239, 68, 68, 0.15)', background: 'rgba(239, 68, 68, 0.08)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <div style={{ background: 'rgba(239, 68, 68, 0.18)', border: '1px solid rgba(239, 68, 68, 0.35)', padding: '8px', borderRadius: '8px', color: '#f87171' }}>
+                  <Trash2 size={18} />
+                </div>
+                <div>
+                  <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#fff', margin: 0 }}>Delete User Account</h3>
+                  <span style={{ fontSize: '0.75rem', color: '#fca5a5' }}>Permanent removal from Keycloak &amp; LMS</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteModalUser(null)}
+                style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '4px' }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div style={{ padding: '1.5rem' }}>
+              <p style={{ color: '#e2e8f0', fontSize: '0.9rem', margin: '0 0 0.75rem 0', lineHeight: 1.5 }}>
+                Are you sure you want to permanently delete{' '}
+                <strong>{[deleteModalUser.first_name, deleteModalUser.last_name].filter(Boolean).join(' ') || deleteModalUser.email}</strong>{' '}
+                (<span style={{ color: '#38bdf8' }}>{deleteModalUser.email}</span>)?
+              </p>
+              <p style={{ color: '#94a3b8', fontSize: '0.8rem', margin: '0 0 1.25rem 0' }}>
+                They will immediately lose login access and be removed from the User Directory.
+              </p>
+              {deleteError && (
+                <div style={{ background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#fca5a5', padding: '0.65rem 0.85rem', borderRadius: '8px', fontSize: '0.82rem', marginBottom: '1rem' }}>
+                  {deleteError}
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+                <button type="button" onClick={() => setDeleteModalUser(null)} className="btn-secondary">
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingUser}
+                  onClick={handleDeleteUser}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#dc2626', color: '#fff', border: 'none', padding: '0.55rem 1.15rem', borderRadius: '8px', fontWeight: 700, cursor: deletingUser ? 'not-allowed' : 'pointer' }}
+                >
+                  <Trash2 size={14} />
+                  {deletingUser ? 'Deleting...' : 'Delete Permanently'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

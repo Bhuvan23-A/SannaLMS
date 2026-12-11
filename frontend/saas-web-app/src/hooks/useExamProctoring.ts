@@ -210,6 +210,36 @@ export function useExamProctoring({
         if (!ctx) return;
 
         ctx.drawImage(video, 0, 0, width, height);
+
+        // Burn permanent proof watermark (exact IST time, violation type, student ID/email)
+        try {
+          const istLabel = new Date(timestamp).toLocaleString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false,
+          });
+          const tokenInfo = (keycloak?.tokenParsed || {}) as Record<string, any>;
+          const userLabel = tokenInfo.email || tokenInfo.preferred_username || studentId || keycloak?.subject || '';
+          const eventLabel = eventType.replace(/_/g, ' ').toUpperCase();
+          const watermarkText = `${eventLabel}  |  ${istLabel} IST${userLabel ? `  |  ${userLabel}` : ''}`;
+
+          const barH = Math.max(28, Math.round(height * 0.045));
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+          ctx.fillRect(0, height - barH, width, barH);
+          ctx.fillStyle = '#fbbf24';
+          const fontSize = Math.max(12, Math.min(18, Math.round(barH * 0.52)));
+          ctx.font = `bold ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+          ctx.textBaseline = 'middle';
+          ctx.fillText(watermarkText, 12, height - barH / 2, width - 24);
+        } catch {
+          // Proceed with clean image if font/locale formatting fails
+        }
+
         const imageBase64 = canvas.toDataURL('image/jpeg', 0.62);
         if (!imageBase64 || imageBase64.length < 100) return;
 

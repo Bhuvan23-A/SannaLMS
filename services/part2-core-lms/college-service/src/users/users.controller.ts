@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Query, Req, UseGuards, ForbiddenException } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Body, Param, Query, Req, UseGuards, ForbiddenException } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { RolesGuard, Roles } from '../roles.guard';
 
@@ -61,6 +61,19 @@ export class UsersController {
   @Roles('SUPER_ADMIN', 'COLLEGE_ADMIN')
   changeUserRole(@Param('id') id: string, @Body() body: { role: string }) {
     return this.usersService.changeUserRole(id, body.role);
+  }
+
+  // Admin action: Super Admin or College Admin permanently deletes a user
+  @Delete('users/:id')
+  @Roles('SUPER_ADMIN', 'COLLEGE_ADMIN')
+  deleteUser(@Param('id') id: string, @Req() req: any) {
+    const roles: string[] = Array.isArray(req.user?.roles) ? req.user.roles : [];
+    const isSuperAdmin = roles.some((r) => ['superadmin', 'SUPER_ADMIN'].includes(r));
+    return this.usersService.deleteUser(id, {
+      userId: req.user?.id || req.user?.sub || '',
+      tenantId: req.user?.tenantId || '',
+      isSuperAdmin,
+    });
   }
 
   // Student / User self-service password recovery
