@@ -86,9 +86,28 @@ put_req = urllib.request.Request(realm_url, data=json.dumps(realm).encode(), hea
 with urllib.request.urlopen(put_req, timeout=10) as r:
     print("REALM_PUT_STATUS:", r.status)
 
+# Ensure admin user in master realm has an email address so testSMTPConnection can send a test email
+try:
+    users_url = f"{{kc_base}}/admin/realms/master/users?username={args.kc_admin_user}"
+    with urllib.request.urlopen(urllib.request.Request(users_url, headers=hdrs), timeout=10) as r:
+        adm_list = json.loads(r.read())
+    if adm_list and not adm_list[0].get("email"):
+        adm = adm_list[0]
+        adm["email"] = {json.dumps(from_email)}
+        adm["emailVerified"] = True
+        adm_put = urllib.request.Request(
+            f"{{kc_base}}/admin/realms/master/users/{{adm['id']}}",
+            data=json.dumps(adm).encode(),
+            headers=hdrs,
+            method="PUT",
+        )
+        urllib.request.urlopen(adm_put, timeout=10).read()
+except Exception:
+    pass
+
 test_req = urllib.request.Request(
     f"{{realm_url}}/testSMTPConnection",
-    data=json.dumps({{"config": {json.dumps(smtp_cfg)}}}).encode(),
+    data=json.dumps({json.dumps(smtp_cfg)}).encode(),
     headers=hdrs,
     method="POST",
 )
