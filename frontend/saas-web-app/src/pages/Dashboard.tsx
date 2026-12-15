@@ -19,6 +19,9 @@ import {
 } from 'lucide-react';
 import { getBrandConfig } from '../utils/branding';
 
+// Feature toggle: keep Certificates hidden until ready to enable later
+const SHOW_CERTIFICATES = false;
+
 // Deterministic per-student Fisher-Yates shuffle so every student receives a
 // different question order while preserving their own order on page refresh.
 function shuffleQuestionsForStudent(questions: any[], seedKey: string): any[] {
@@ -511,6 +514,7 @@ export const Dashboard: React.FC = () => {
   const [quizQuestionIndex, setQuizQuestionIndex] = useState(0);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({});
   const [quizSubmitResult, setQuizSubmitResult] = useState<{ score: number; maxScore: number; graded: boolean; lockedForMalpractice?: boolean } | null>(null);
+  const [quizValidationError, setQuizValidationError] = useState('');
   const submittingRef = useRef(false);
   const [proctorStream, setProctorStream] = useState<MediaStream | null>(null);
   const [proctorStartError, setProctorStartError] = useState('');
@@ -1399,6 +1403,7 @@ export const Dashboard: React.FC = () => {
         : durationSecs;
 
       setQuizAnswers(initialAnswers);
+      setQuizValidationError('');
       setExamStarted(true);
       setTimeLeft(Math.min(durationSecs, secsToDeadline));
       setQuizSubmitResult(null);
@@ -1424,6 +1429,7 @@ export const Dashboard: React.FC = () => {
   const currentQuizQuestion = currentQuizQuestions[quizQuestionIndex]?.question;
 
   const pickQuizAnswer = (questionId: string, optionId: string) => {
+    setQuizValidationError('');
     setQuizAnswers(prev => {
       const next = { ...prev, [questionId]: optionId };
       if (pickedQuiz) {
@@ -1448,6 +1454,20 @@ export const Dashboard: React.FC = () => {
 
   const submitRealQuiz = async (isAutoSubmit = false, autoReason?: 'timer' | 'malpractice') => {
     if (!pickedQuiz || submittingRef.current) return;
+    if (!isAutoSubmit) {
+      const unansweredIndices = currentQuizQuestions
+        .map((qq: any, idx: number) => (!quizAnswers[qq.question?.id] ? idx : -1))
+        .filter((idx: number) => idx !== -1);
+      if (unansweredIndices.length > 0) {
+        const firstIdx = unansweredIndices[0];
+        setQuizValidationError(
+          `All questions must be answered before submitting (${unansweredIndices.length} of ${currentQuizQuestions.length} remaining). Please answer Question ${firstIdx + 1}.`,
+        );
+        setQuizQuestionIndex(firstIdx);
+        return;
+      }
+    }
+    setQuizValidationError('');
     submittingRef.current = true;
     const isMalpracticeLock = autoReason === 'malpractice' || proctorAutoSubmitted;
     try {
@@ -2120,9 +2140,11 @@ export const Dashboard: React.FC = () => {
                 <button className={`nav-link-btn ${activeTab === 'leaderboard' ? 'active' : ''}`} onClick={() => setActiveTab('leaderboard')}>
                   <Trophy size={18} /> Leaderboard
                 </button>
-                <button className={`nav-link-btn ${activeTab === 'certificates' ? 'active' : ''}`} onClick={() => setActiveTab('certificates')}>
-                  <Award size={18} /> Certificates
-                </button>
+                {SHOW_CERTIFICATES && (
+                  <button className={`nav-link-btn ${activeTab === 'certificates' ? 'active' : ''}`} onClick={() => setActiveTab('certificates')}>
+                    <Award size={18} /> Certificates
+                  </button>
+                )}
                 <button className={`nav-link-btn ${activeTab === 'assignments' ? 'active' : ''}`} onClick={() => setActiveTab('assignments')}>
                   <FileText size={18} /> Assignments
                 </button>
@@ -2241,9 +2263,9 @@ export const Dashboard: React.FC = () => {
         {/* Top Header Row */}
         <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2.5rem' }}>
           <div>
-            <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Phase 2 Portal</span>
+            <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Student Portal</span>
             <h1 style={{ fontSize: '2rem', fontWeight: 800, marginTop: '0.25rem' }}>
-              {activeTab === 'overview' && 'LMS Command Center'}
+              {activeTab === 'overview' && 'Student Dashboard'}
               {activeTab === 'courses' && 'Course Curriculum & Player'}
               {activeTab === 'resources' && 'Course Reference Materials'}
               {activeTab === 'sandbox' && 'Edulateral CodeLab · Practice & Assessment'}
@@ -3493,7 +3515,7 @@ export const Dashboard: React.FC = () => {
 
                   <h3 style={{ fontSize: '1.2rem', marginBottom: '1.5rem', lineHeight: '1.5' }}>{currentQuizQuestion.text}</h3>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '2rem' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.5rem' }}>
                     {(currentQuizQuestion.options || []).map((opt: any, idx: number) => {
                       const optionId = typeof opt === 'string' ? opt : String(opt.id);
                       const optionText = typeof opt === 'string' ? opt : opt.text;
@@ -3522,6 +3544,13 @@ export const Dashboard: React.FC = () => {
                       );
                     })}
                   </div>
+
+                  {quizValidationError && (
+                    <div style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)', color: '#fcd34d', padding: '0.75rem 1rem', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.88rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                      <span>{quizValidationError}</span>
+                    </div>
+                  )}
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <button

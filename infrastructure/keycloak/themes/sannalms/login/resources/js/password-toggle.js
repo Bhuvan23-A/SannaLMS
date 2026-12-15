@@ -1,4 +1,40 @@
 (function() {
+  var EDULATERAL_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0284c7"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#g)"/><g fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="32,16 48,24 32,32 16,24"/><polyline points="16,32 32,40 48,32"/><polyline points="16,40 32,48 48,40"/></g></svg>';
+  var EDULATERAL_FAVICON = 'data:image/svg+xml;utf8,' + encodeURIComponent(EDULATERAL_ICON_SVG);
+
+  function applyBrandFaviconAndLogo() {
+    if (document.head) {
+      var links = document.querySelectorAll('link[rel*="icon"]');
+      if (links.length > 0) {
+        links.forEach(function (lnk) {
+          lnk.type = 'image/svg+xml';
+          lnk.href = EDULATERAL_FAVICON;
+        });
+      } else {
+        var icon = document.createElement('link');
+        icon.rel = 'icon';
+        icon.type = 'image/svg+xml';
+        icon.href = EDULATERAL_FAVICON;
+        document.head.appendChild(icon);
+      }
+    }
+    var logoContainer = document.querySelector('.kc-logo-text');
+    if (logoContainer && !logoContainer.dataset.logoAdded) {
+      logoContainer.dataset.logoAdded = 'true';
+      logoContainer.style.display = 'inline-flex';
+      logoContainer.style.alignItems = 'center';
+      logoContainer.style.justifyContent = 'center';
+      logoContainer.style.gap = '10px';
+      var img = document.createElement('img');
+      img.src = EDULATERAL_FAVICON;
+      img.alt = 'Edulateral LMS';
+      img.style.width = '34px';
+      img.style.height = '34px';
+      img.style.borderRadius = '8px';
+      logoContainer.insertBefore(img, logoContainer.firstChild);
+    }
+  }
+
   function applyDynamicTheme() {
     try {
       var url = (window.location.href || '').toLowerCase();
@@ -16,7 +52,8 @@
         if (document.body.className.indexOf('edulateral-theme') === -1) {
           document.body.className = (document.body.className || '') + ' edulateral-theme';
         }
-        document.title = 'Sign in to Edulateral LMS';
+        document.title = 'Edulateral LMS';
+        applyBrandFaviconAndLogo();
       }
     } catch (e) {
       console.warn('Brand customization error:', e);
