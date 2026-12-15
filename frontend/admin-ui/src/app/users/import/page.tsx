@@ -5,11 +5,11 @@ import { fetchApi } from '@/lib/api';
 import { useRole } from '@/hooks/useRole';
 import { Eye, EyeOff, Key, Phone, Layers, GraduationCap, Building2, CheckCircle2, AlertCircle, Download, Upload, FileSpreadsheet, Info, ShieldCheck, Check, AlertTriangle } from 'lucide-react';
 
-const SAMPLE_CSV = `email,first_name,last_name,phone,role,department,branch,admission_batch,semester,section
-student.1@college.edu,Aarav,Sharma,9876543210,student,Computer Science,B.Tech CSE,2024-2028,3,A
-student.2@college.edu,Diya,Patel,9876543211,student,Computer Science,B.Tech CSE,2024-2028,3,A
-prof.1@college.edu,Dr. Ramesh,Iyer,9876543212,professor,Computer Science,B.Tech CSE,,,
-ta.1@college.edu,Priya,Nair,9876543213,teaching_assistant,Computer Science,B.Tech CSE,2024-2028,3,A`;
+const SAMPLE_CSV = `email,first_name,last_name,phone,role,enrollment_no,department,branch,admission_batch,semester,section
+student.1@college.edu,Aarav,Sharma,9876543210,student,ENR2026001,Computer Science,B.Tech CSE,2024-2028,3,A
+student.2@college.edu,Diya,Patel,9876543211,student,ENR2026002,Computer Science,B.Tech CSE,2024-2028,3,A
+prof.1@college.edu,Dr. Ramesh,Iyer,9876543212,professor,,Computer Science,B.Tech CSE,,,
+ta.1@college.edu,Priya,Nair,9876543213,teaching_assistant,ENR2026003,Computer Science,B.Tech CSE,2024-2028,3,A`;
 
 export default function BulkImportPage() {
   const { isAdmin } = useRole();
@@ -125,6 +125,10 @@ export default function BulkImportPage() {
       cells.push(cur.trim());
       const row: any = {};
       headers.forEach((h, idx) => { if (cells[idx] !== undefined && cells[idx] !== '') row[h] = cells[idx]; });
+      if (!row.enrollment_no) {
+        const alias = row['enrollment no'] || row.enrollment_number || row['enrollment number'] || row.roll_no || row['roll no'];
+        if (alias) row.enrollment_no = alias;
+      }
       if (row.email) rows.push(row);
     }
     return rows;
@@ -439,7 +443,7 @@ export default function BulkImportPage() {
           className="input-field"
           rows={7}
           style={{ fontFamily: 'monospace', fontSize: '13px' }}
-          placeholder={'email,first_name,last_name,phone,role,department,branch,admission_batch,semester,section\nstudent.1@college.edu,Aarav,Sharma,9876543210,student,Computer Science,B.Tech CSE,2024-2028,3,A'}
+          placeholder={'email,first_name,last_name,phone,role,enrollment_no,department,branch,admission_batch,semester,section\nstudent.1@college.edu,Aarav,Sharma,9876543210,student,ENR2026001,Computer Science,B.Tech CSE,2024-2028,3,A'}
           value={csvText}
           onChange={e => setCsvText(e.target.value)}
         />
@@ -464,6 +468,7 @@ export default function BulkImportPage() {
                     <th style={{ padding: '6px', textAlign: 'left' }}>#</th>
                     <th style={{ padding: '6px', textAlign: 'left' }}>Email</th>
                     <th style={{ padding: '6px', textAlign: 'left' }}>Name</th>
+                    <th style={{ padding: '6px', textAlign: 'left' }}>Enrollment No.</th>
                     <th style={{ padding: '6px', textAlign: 'left' }}>Role</th>
                     <th style={{ padding: '6px', textAlign: 'left' }}>Status</th>
                   </tr>
@@ -476,6 +481,7 @@ export default function BulkImportPage() {
                         <td style={{ padding: '6px' }}>{i + 1}</td>
                         <td style={{ padding: '6px', fontFamily: 'monospace' }}>{r.email}</td>
                         <td style={{ padding: '6px' }}>{r.first_name || ''} {r.last_name || ''}</td>
+                        <td style={{ padding: '6px', fontFamily: 'monospace', color: '#7dd3fc' }}>{r.enrollment_no || '—'}</td>
                         <td style={{ padding: '6px', textTransform: 'capitalize' }}>{r.role || 'student'}</td>
                         <td style={{ padding: '6px' }}>
                           <span style={{ color: isBad ? '#f87171' : '#10b981', fontWeight: 600 }}>

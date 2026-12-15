@@ -33,6 +33,9 @@ export interface ImportUser {
   mobile?: string;
   contact?: string;
   tenant_id?: string;
+  enrollment_no?: string;
+  enrollment_number?: string;
+  roll_no?: string;
   department?: string;
   branch?: string;
   batch?: string;
@@ -139,10 +142,12 @@ export class UsersService {
         const userBatch = (u.batch || u.academic_session || body.batch || body.academic_session || '').trim();
         const userSem = (u.semester || u.semester_number || u.year || body.semester || body.year || '').toString().trim();
         const userSection = (u.section || body.section || '').trim();
+        const userEnrollmentNo = String(u.enrollment_no || u.enrollment_number || u.roll_no || '').trim();
 
         const userAttributes: Record<string, string[]> = {
           tenant_id: [tenantFor(u)],
           ...(finalPhone ? { phone: [finalPhone], phone_number: [finalPhone], mobile: [finalPhone] } : {}),
+          ...(userEnrollmentNo ? { enrollment_no: [userEnrollmentNo] } : {}),
           ...(userDept ? { department: [userDept] } : {}),
           ...(userBranch ? { branch: [userBranch] } : {}),
           ...(userBatch ? { batch: [userBatch], academic_session: [userBatch] } : {}),
@@ -192,9 +197,12 @@ export class UsersService {
             password: '',
             first_name: u.first_name || '',
             last_name: u.last_name || '',
+            ...(userEnrollmentNo ? { enrollment_no: userEnrollmentNo } : {}),
             tenant_id: tenantFor(u),
           },
-          update: {},
+          update: {
+            ...(userEnrollmentNo ? { enrollment_no: userEnrollmentNo } : {}),
+          },
         });
 
         // Link the user to the college with their role
@@ -373,6 +381,7 @@ export class UsersService {
         email: ur.user.email,
         first_name: ur.user.first_name,
         last_name: ur.user.last_name,
+        enrollment_no: ur.user.enrollment_no || null,
         role: ur.role,
         college_id: ur.college_id,
         tenant_id: ur.tenant_id || ur.user.tenant_id,

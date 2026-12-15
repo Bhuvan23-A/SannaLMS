@@ -172,7 +172,8 @@ export default function UsersDirectoryPage() {
     const q = search.toLowerCase();
     const fullName = `${u.first_name || ''} ${u.last_name || ''}`.toLowerCase();
     const email = (u.email || '').toLowerCase();
-    const matchesSearch = !q || fullName.includes(q) || email.includes(q);
+    const enrollment = (u.enrollment_no || '').toLowerCase();
+    const matchesSearch = !q || fullName.includes(q) || email.includes(q) || enrollment.includes(q);
     return matchesSearch;
   });
 
@@ -273,7 +274,7 @@ export default function UsersDirectoryPage() {
           <input
             type="text"
             className="input-field"
-            placeholder="Search by student or faculty name, email..."
+            placeholder="Search by student or faculty name, email, or enrollment no..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             style={{ paddingLeft: '38px', width: '100%' }}
@@ -385,7 +386,14 @@ export default function UsersDirectoryPage() {
                           </div>
                           <div>
                             <div style={{ fontWeight: 600, color: '#fff' }}>{fullName}</div>
-                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{u.email}</div>
+                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+                              {u.email}
+                              {u.enrollment_no && (
+                                <span style={{ marginLeft: '8px', color: '#7dd3fc', fontFamily: 'monospace' }}>
+                                  · {u.enrollment_no}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </td>

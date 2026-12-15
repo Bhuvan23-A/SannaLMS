@@ -12,6 +12,9 @@ const plusJakarta = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: "Edulateral LMS Admin Platform",
   description: "Enterprise Multi-Tenant Learning Management System",
+  icons: {
+    icon: "/icon.svg",
+  },
 };
 
 export default function RootLayout({
