@@ -5,7 +5,13 @@ import { fetchApi } from '@/lib/api';
 import { useRole } from '@/hooks/useRole';
 import { Eye, EyeOff, Key, Phone, Layers, GraduationCap, Building2, CheckCircle2, AlertCircle, Download, Upload, FileSpreadsheet, Info, ShieldCheck, Check, AlertTriangle } from 'lucide-react';
 
-const SAMPLE_CSV = `email,first_name,last_name,phone,role,enrollment_no,department,branch,admission_batch,semester,section
+const SAMPLE_CSV_WITHOUT_ENROLLMENT = `email,first_name,last_name,phone,role,department,branch,admission_batch,semester,section
+student.1@college.edu,Aarav,Sharma,9876543210,student,Computer Science,B.Tech CSE,2024-2028,3,A
+student.2@college.edu,Diya,Patel,9876543211,student,Computer Science,B.Tech CSE,2024-2028,3,A
+prof.1@college.edu,Dr. Ramesh,Iyer,9876543212,professor,Computer Science,B.Tech CSE,,,
+ta.1@college.edu,Priya,Nair,9876543213,teaching_assistant,Computer Science,B.Tech CSE,2024-2028,3,A`;
+
+const SAMPLE_CSV_WITH_ENROLLMENT = `email,first_name,last_name,phone,role,enrollment_no,department,branch,admission_batch,semester,section
 student.1@college.edu,Aarav,Sharma,9876543210,student,ENR2026001,Computer Science,B.Tech CSE,2024-2028,3,A
 student.2@college.edu,Diya,Patel,9876543211,student,ENR2026002,Computer Science,B.Tech CSE,2024-2028,3,A
 prof.1@college.edu,Dr. Ramesh,Iyer,9876543212,professor,,Computer Science,B.Tech CSE,,,
@@ -17,6 +23,8 @@ export default function BulkImportPage() {
   const [collegeId, setCollegeId] = useState('');
   const [csvText, setCsvText] = useState('');
   const [fileName, setFileName] = useState('');
+  const [importMode, setImportMode] = useState<'WITHOUT_ENROLLMENT' | 'WITH_ENROLLMENT'>('WITHOUT_ENROLLMENT');
+  const activeSampleCsv = importMode === 'WITH_ENROLLMENT' ? SAMPLE_CSV_WITH_ENROLLMENT : SAMPLE_CSV_WITHOUT_ENROLLMENT;
   
   // Placement data
   const [departments, setDepartments] = useState<any[]>([]);
@@ -92,16 +100,28 @@ export default function BulkImportPage() {
     if (!f) return;
     setFileName(f.name);
     const reader = new FileReader();
-    reader.onload = () => setCsvText(String(reader.result || ''));
+    reader.onload = () => {
+      const content = String(reader.result || '');
+      setCsvText(content);
+      const firstLine = (content.split(/\r?\n/)[0] || '').toLowerCase();
+      if (/\b(enrollment_no|enrollment no|enrollment_number|roll_no|roll no)\b/.test(firstLine)) {
+        setImportMode('WITH_ENROLLMENT');
+      }
+    };
     reader.readAsText(f);
   };
 
   const downloadSampleCsv = () => {
-    const blob = new Blob([SAMPLE_CSV], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob([activeSampleCsv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'edulateral_student_import_template.csv');
+    link.setAttribute(
+      'download',
+      importMode === 'WITH_ENROLLMENT'
+        ? 'edulateral_student_import_with_enrollment_template.csv'
+        : 'edulateral_student_import_template.csv',
+    );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -426,12 +446,62 @@ export default function BulkImportPage() {
           </div>
         </div>
 
+        {/* Import Format Selector */}
+        <div style={{ marginBottom: '14px', padding: '12px 14px', background: 'rgba(14, 165, 233, 0.06)', border: '1px solid rgba(56, 189, 248, 0.22)', borderRadius: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <div>
+            <div style={{ fontSize: '13px', fontWeight: 700, color: '#fff' }}>Select Import Format</div>
+            <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+              Choose whether your CSV/Excel sheet includes an <code>enrollment_no</code> column
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setImportMode('WITHOUT_ENROLLMENT');
+                if (csvText === SAMPLE_CSV_WITH_ENROLLMENT) setCsvText(SAMPLE_CSV_WITHOUT_ENROLLMENT);
+              }}
+              style={{
+                padding: '7px 14px',
+                borderRadius: '8px',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                border: importMode === 'WITHOUT_ENROLLMENT' ? '1px solid #38bdf8' : '1px solid rgba(255,255,255,0.15)',
+                background: importMode === 'WITHOUT_ENROLLMENT' ? 'rgba(14, 165, 233, 0.22)' : 'rgba(255,255,255,0.04)',
+                color: importMode === 'WITHOUT_ENROLLMENT' ? '#e0f2fe' : 'var(--text-secondary)',
+              }}
+            >
+              Import without Enrollment No.
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setImportMode('WITH_ENROLLMENT');
+                if (csvText === SAMPLE_CSV_WITHOUT_ENROLLMENT) setCsvText(SAMPLE_CSV_WITH_ENROLLMENT);
+              }}
+              style={{
+                padding: '7px 14px',
+                borderRadius: '8px',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                border: importMode === 'WITH_ENROLLMENT' ? '1px solid #38bdf8' : '1px solid rgba(255,255,255,0.15)',
+                background: importMode === 'WITH_ENROLLMENT' ? 'rgba(14, 165, 233, 0.22)' : 'rgba(255,255,255,0.04)',
+                color: importMode === 'WITH_ENROLLMENT' ? '#e0f2fe' : 'var(--text-secondary)',
+              }}
+            >
+              Import with Enrollment No.
+            </button>
+          </div>
+        </div>
+
         {/* CSV Action Buttons */}
         <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginBottom: '14px' }}>
           <button type="button" className="btn-secondary" onClick={() => fileRef.current?.click()} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <Upload size={14} /> Upload CSV File
           </button>
-          <button type="button" className="btn-secondary" onClick={() => setCsvText(SAMPLE_CSV)} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <button type="button" className="btn-secondary" onClick={() => setCsvText(activeSampleCsv)} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <FileSpreadsheet size={14} /> Load Sample CSV
           </button>
           <input ref={fileRef} type="file" accept=".csv,.txt" style={{ display: 'none' }} onChange={handleFile} />
@@ -443,7 +513,11 @@ export default function BulkImportPage() {
           className="input-field"
           rows={7}
           style={{ fontFamily: 'monospace', fontSize: '13px' }}
-          placeholder={'email,first_name,last_name,phone,role,enrollment_no,department,branch,admission_batch,semester,section\nstudent.1@college.edu,Aarav,Sharma,9876543210,student,ENR2026001,Computer Science,B.Tech CSE,2024-2028,3,A'}
+          placeholder={
+            importMode === 'WITH_ENROLLMENT'
+              ? 'email,first_name,last_name,phone,role,enrollment_no,department,branch,admission_batch,semester,section\nstudent.1@college.edu,Aarav,Sharma,9876543210,student,ENR2026001,Computer Science,B.Tech CSE,2024-2028,3,A'
+              : 'email,first_name,last_name,phone,role,department,branch,admission_batch,semester,section\nstudent.1@college.edu,Aarav,Sharma,9876543210,student,Computer Science,B.Tech CSE,2024-2028,3,A'
+          }
           value={csvText}
           onChange={e => setCsvText(e.target.value)}
         />
@@ -468,7 +542,9 @@ export default function BulkImportPage() {
                     <th style={{ padding: '6px', textAlign: 'left' }}>#</th>
                     <th style={{ padding: '6px', textAlign: 'left' }}>Email</th>
                     <th style={{ padding: '6px', textAlign: 'left' }}>Name</th>
-                    <th style={{ padding: '6px', textAlign: 'left' }}>Enrollment No.</th>
+                    {importMode === 'WITH_ENROLLMENT' && (
+                      <th style={{ padding: '6px', textAlign: 'left' }}>Enrollment No.</th>
+                    )}
                     <th style={{ padding: '6px', textAlign: 'left' }}>Role</th>
                     <th style={{ padding: '6px', textAlign: 'left' }}>Status</th>
                   </tr>
@@ -481,7 +557,11 @@ export default function BulkImportPage() {
                         <td style={{ padding: '6px' }}>{i + 1}</td>
                         <td style={{ padding: '6px', fontFamily: 'monospace' }}>{r.email}</td>
                         <td style={{ padding: '6px' }}>{r.first_name || ''} {r.last_name || ''}</td>
-                        <td style={{ padding: '6px', fontFamily: 'monospace', color: '#7dd3fc' }}>{r.enrollment_no || '—'}</td>
+                        {importMode === 'WITH_ENROLLMENT' && (
+                          <td style={{ padding: '6px', fontFamily: 'monospace', color: r.enrollment_no ? '#7dd3fc' : '#fbbf24' }}>
+                            {r.enrollment_no || '—'}
+                          </td>
+                        )}
                         <td style={{ padding: '6px', textTransform: 'capitalize' }}>{r.role || 'student'}</td>
                         <td style={{ padding: '6px' }}>
                           <span style={{ color: isBad ? '#f87171' : '#10b981', fontWeight: 600 }}>
