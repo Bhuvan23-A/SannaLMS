@@ -6,7 +6,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512M
+          memory: 1024M
 
   redis:
     deploy:
@@ -28,11 +28,11 @@ services:
 
   keycloak:
     environment:
-      - KC_JAVA_OPTS=-Xms128m -Xmx384m -XX:+UseG1GC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20
+      - KC_JAVA_OPTS=-Xms256m -Xmx768m -XX:+UseG1GC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20
     deploy:
       resources:
         limits:
-          memory: 512M
+          memory: 1024M
 
   kong-db:
     deploy:
@@ -44,7 +44,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 384M
+          memory: 768M
 
   nginx:
     deploy:
@@ -100,11 +100,11 @@ services:
 
   assessment-service:
     environment:
-      - NODE_OPTIONS=--max-old-space-size=192
+      - NODE_OPTIONS=--max-old-space-size=384
     deploy:
       resources:
         limits:
-          memory: 256M
+          memory: 512M
 
   attendance-service:
     environment:

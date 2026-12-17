@@ -8,7 +8,7 @@ from app.config import settings
 logger = logging.getLogger("lms.security")
 
 # Rate Limiting: Max requests per IP within window seconds
-RATE_LIMIT_REQUESTS = 120
+RATE_LIMIT_REQUESTS = 2000
 RATE_LIMIT_WINDOW_SECONDS = 60
 ip_request_history: Dict[str, list] = {}
 
@@ -46,15 +46,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     Prevents DOS, API abuse, and brute-force flooding.
     """
     async def dispatch(self, request: Request, call_next):
-        # Exclude static assets and proctoring snapshot image reads from tight per-IP limits
+        # Exclude static assets and exam proctoring routes (250+ campus students share 1 NAT/Kong IP)
         if (
             request.url.path.startswith("/static")
             or request.url.path == "/favicon.ico"
-            or (request.method == "GET" and request.url.path.endswith("/image") and "/proctoring/snapshots/" in request.url.path)
+            or request.url.path.startswith("/api/v1/proctoring")
+            or request.url.path.startswith("/api/proctoring")
         ):
             return await call_next(request)
-            
-        client_ip = request.client.host if request.client else "unknown"
+
+        fwd = request.headers.get("x-forwarded-for", "")
+        client_ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "unknown")
         now = time.time()
         
         # Initialize or clean history for IP
