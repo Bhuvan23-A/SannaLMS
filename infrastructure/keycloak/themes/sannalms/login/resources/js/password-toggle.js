@@ -1,20 +1,26 @@
 (function() {
-  var EDULATERAL_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0284c7"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#g)"/><g fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="32,16 48,24 32,32 16,24"/><polyline points="16,32 32,40 48,32"/><polyline points="16,40 32,48 48,40"/></g></svg>';
-  var EDULATERAL_FAVICON = 'data:image/svg+xml;utf8,' + encodeURIComponent(EDULATERAL_ICON_SVG);
+  function getLogoUrl() {
+    var scripts = document.querySelectorAll('script[src*="password-toggle.js"]');
+    if (scripts.length > 0 && scripts[0].src) {
+      return scripts[0].src.replace(/\/js\/password-toggle\.js.*$/, '/img/edulateral-logo.png');
+    }
+    return '/auth/resources/sannalms/login/sannalms/img/edulateral-logo.png';
+  }
 
   function applyBrandFaviconAndLogo() {
+    var logoUrl = getLogoUrl();
     if (document.head) {
       var links = document.querySelectorAll('link[rel*="icon"]');
       if (links.length > 0) {
         links.forEach(function (lnk) {
-          lnk.type = 'image/svg+xml';
-          lnk.href = EDULATERAL_FAVICON;
+          lnk.type = 'image/png';
+          lnk.href = logoUrl;
         });
       } else {
         var icon = document.createElement('link');
         icon.rel = 'icon';
-        icon.type = 'image/svg+xml';
-        icon.href = EDULATERAL_FAVICON;
+        icon.type = 'image/png';
+        icon.href = logoUrl;
         document.head.appendChild(icon);
       }
     }
@@ -26,11 +32,12 @@
       logoContainer.style.justifyContent = 'center';
       logoContainer.style.gap = '10px';
       var img = document.createElement('img');
-      img.src = EDULATERAL_FAVICON;
+      img.src = logoUrl;
       img.alt = 'Edulateral LMS';
-      img.style.width = '34px';
-      img.style.height = '34px';
-      img.style.borderRadius = '8px';
+      img.style.width = '42px';
+      img.style.height = '42px';
+      img.style.borderRadius = '50%';
+      img.style.objectFit = 'contain';
       logoContainer.insertBefore(img, logoContainer.firstChild);
     }
   }

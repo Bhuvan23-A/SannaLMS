@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   title: "Edulateral LMS Admin Platform",
   description: "Enterprise Multi-Tenant Learning Management System",
   icons: {
-    icon: "/icon.svg",
+    icon: "/icon.png",
   },
 };
 

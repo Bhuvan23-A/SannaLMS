@@ -61,9 +61,11 @@ export const LandingPage: React.FC = () => {
     <div className="container flex-center" style={{ minHeight: '100vh', flexDirection: 'column', position: 'relative' }}>
       <div className="glass-panel animate-fade-in" style={{ padding: '3rem', textAlign: 'center', maxWidth: '800px', width: '100%' }}>
         <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1.5rem' }}>
-          <div style={{ background: brand.primaryColor, padding: '1.25rem', borderRadius: '50%', boxShadow: `0 0 25px ${brand.primaryColor}80` }}>
-            <GraduationCap size={48} color="white" />
-          </div>
+          <img
+            src="/edulateral-logo.png"
+            alt={brand.name}
+            style={{ width: '104px', height: '104px', borderRadius: '50%', objectFit: 'contain', boxShadow: '0 0 28px rgba(14, 165, 233, 0.35)' }}
+          />
         </div>
         
         <h1 style={{ fontSize: '2.8rem', fontWeight: 800, marginBottom: '1rem', background: 'linear-gradient(to right, #fff, #cbd5e1)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>

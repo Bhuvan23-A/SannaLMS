@@ -218,18 +218,11 @@ export default function Sidebar() {
     <aside className="sidebar" style={{ display: 'flex', flexDirection: 'column', height: '100vh', padding: '20px 16px 16px', background: 'linear-gradient(180deg, #07152b 0%, #051020 100%)', borderRight: '1px solid rgba(56, 189, 248, 0.18)' }}>
       {/* Brand Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '0 8px', marginBottom: '24px' }}>
-        <div style={{
-          width: '34px',
-          height: '34px',
-          borderRadius: '8px',
-          background: 'linear-gradient(135deg, #0ea5e9, #0284c7)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          boxShadow: '0 4px 12px rgba(14, 165, 233, 0.35)'
-        }}>
-          <Sparkles size={18} color="#fff" />
-        </div>
+        <img
+          src="/edulateral-logo.png"
+          alt="Edulateral LMS"
+          style={{ width: '38px', height: '38px', borderRadius: '50%', objectFit: 'contain', flexShrink: 0 }}
+        />
         <div>
           <h2 style={{ color: '#fff', fontWeight: 700, fontSize: '18px', margin: 0, letterSpacing: '-0.02em', lineHeight: 1.2 }}>
             {brand.id === 'edulateral' ? (

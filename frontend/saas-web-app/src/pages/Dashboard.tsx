@@ -2110,9 +2110,11 @@ export const Dashboard: React.FC = () => {
       <aside className="sidebar" style={{ width: '280px', minWidth: '280px', maxWidth: '280px', flexShrink: 0, height: '100vh', position: 'sticky', top: 0, overflowY: 'auto', borderRight: '1px solid rgba(255,255,255,0.06)', background: 'rgba(15, 23, 42, 0.4)', backdropFilter: 'blur(20px)', padding: '2rem 1.5rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
         <div>
           <div className="sidebar-brand" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '2.5rem' }}>
-            <div style={{ background: 'linear-gradient(135deg, var(--accent-indigo), var(--accent-cyan))', padding: '8px', borderRadius: '10px' }}>
-              <Layers size={22} color="#fff" />
-            </div>
+            <img
+              src="/edulateral-logo.png"
+              alt={brand.logoText}
+              style={{ width: '38px', height: '38px', borderRadius: '50%', objectFit: 'contain', flexShrink: 0 }}
+            />
             <span style={{ fontSize: '1.25rem', fontWeight: 800, letterSpacing: '-0.025em', background: 'linear-gradient(to right, #fff, #cbd5e1)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>{brand.logoText}</span>
           </div>
 
