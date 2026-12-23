@@ -9,6 +9,7 @@ export default function AcademicSessionsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingSession, setEditingSession] = useState<any | null>(null);
 
   const { isSuperAdmin, activeColleges, collegeNameByTenant } = useColleges();
   const [collegeFilter, setCollegeFilter] = useState('');
@@ -39,7 +40,29 @@ export default function AcademicSessionsPage() {
 
   useEffect(() => { load(); }, []);
 
-  const createSession = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingSession(null);
+    setName('');
+    setStartDate('');
+    setEndDate('');
+    setSetCurrent(true);
+    setCreateCollegeId(collegeFilter);
+    setFormError('');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (s: any) => {
+    setEditingSession(s);
+    setName(s.name || '');
+    setStartDate(s.start_date ? new Date(s.start_date).toISOString().slice(0, 10) : '');
+    setEndDate(s.end_date ? new Date(s.end_date).toISOString().slice(0, 10) : '');
+    setSetCurrent(Boolean(s.is_current));
+    setCreateCollegeId('');
+    setFormError('');
+    setModalOpen(true);
+  };
+
+  const saveSession = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreating(true);
     setFormError('');
@@ -49,17 +72,29 @@ export default function AcademicSessionsPage() {
       return;
     }
     try {
-      await fetchApi('/api/v1/academic-sessions', {
-        method: 'POST',
-        body: JSON.stringify({
-          name,
-          start_date: startDate || undefined,
-          end_date: endDate || undefined,
-          is_current: setCurrent,
-          tenant_id: selectedCollege?.tenant_id,
-        }),
-      });
+      if (editingSession) {
+        await fetchApi(`/api/v1/academic-sessions/${editingSession.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            name,
+            ...(startDate ? { start_date: startDate } : {}),
+            ...(endDate ? { end_date: endDate } : {}),
+          }),
+        });
+      } else {
+        await fetchApi('/api/v1/academic-sessions', {
+          method: 'POST',
+          body: JSON.stringify({
+            name,
+            start_date: startDate || undefined,
+            end_date: endDate || undefined,
+            is_current: setCurrent,
+            tenant_id: selectedCollege?.tenant_id,
+          }),
+        });
+      }
       setModalOpen(false);
+      setEditingSession(null);
       setName(''); setStartDate(''); setEndDate(''); setSetCurrent(true); setCreateCollegeId('');
       load();
     } catch (err: any) {
@@ -109,7 +144,7 @@ export default function AcademicSessionsPage() {
               {activeColleges.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           )}
-          <button className="btn-primary" onClick={() => { setCreateCollegeId(collegeFilter); setModalOpen(true); }}>+ Add Session</button>
+          <button className="btn-primary" onClick={openCreateModal}>+ Add Session</button>
         </div>
       </div>
 
@@ -164,6 +199,7 @@ export default function AcademicSessionsPage() {
                     {s.status === 'ACTIVE' && (
                       <button className="btn-secondary" style={{ padding: '4px 10px', fontSize: '12px', marginRight: '6px' }} onClick={() => close(s.id)}>Close</button>
                     )}
+                    <button className="btn-secondary" style={{ padding: '4px 10px', fontSize: '12px', marginRight: '6px' }} onClick={() => openEditModal(s)}>Edit</button>
                     <button className="btn-secondary" style={{ padding: '4px 8px', fontSize: '12px', color: 'var(--danger-color)', borderColor: 'var(--danger-color)' }} onClick={() => remove(s.id)}>Delete</button>
                   </td>
                 </tr>
@@ -175,13 +211,13 @@ export default function AcademicSessionsPage() {
 
       {modalOpen && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', justifyContent: 'center', overflowY: 'auto', padding: '20px', zIndex: 1000 }}>
-          <form onSubmit={createSession} className="glass-panel animate-fade-in" style={{ width: '440px', padding: '30px', margin: 'auto', maxHeight: 'calc(100vh - 40px)', overflowY: 'auto' }}>
-            <h2 style={{ marginBottom: '20px' }}>Add Academic Session</h2>
+          <form onSubmit={saveSession} className="glass-panel animate-fade-in" style={{ width: '440px', padding: '30px', margin: 'auto', maxHeight: 'calc(100vh - 40px)', overflowY: 'auto' }}>
+            <h2 style={{ marginBottom: '20px' }}>{editingSession ? 'Edit Academic Session' : 'Add Academic Session'}</h2>
             {formError && (
               <div style={{ padding: '10px', background: 'rgba(239,68,68,0.2)', color: 'var(--danger-color)', borderRadius: '8px', marginBottom: '15px', fontSize: '14px' }}>{formError}</div>
             )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              {isSuperAdmin && (
+              {isSuperAdmin && !editingSession && (
                 <div>
                   <label style={{ display: 'block', marginBottom: '5px', fontSize: '14px', color: 'var(--text-secondary)' }}>College *</label>
                   <select required className="input-field" value={createCollegeId} onChange={e => setCreateCollegeId(e.target.value)}>
@@ -204,13 +240,17 @@ export default function AcademicSessionsPage() {
                   <input type="date" className="input-field" value={endDate} onChange={e => setEndDate(e.target.value)} />
                 </div>
               </div>
-              <label style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '14px', cursor: 'pointer' }}>
-                <input type="checkbox" checked={setCurrent} onChange={e => setSetCurrent(e.target.checked)} />
-                Set as the current (active) session
-              </label>
+              {!editingSession && (
+                <label style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '14px', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={setCurrent} onChange={e => setSetCurrent(e.target.checked)} />
+                  Set as the current (active) session
+                </label>
+              )}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
-                <button type="button" className="btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-                <button type="submit" className="btn-primary" disabled={creating}>{creating ? 'Creating...' : 'Add Session'}</button>
+                <button type="button" className="btn-secondary" onClick={() => { setModalOpen(false); setEditingSession(null); }}>Cancel</button>
+                <button type="submit" className="btn-primary" disabled={creating}>
+                  {creating ? (editingSession ? 'Saving...' : 'Creating...') : (editingSession ? 'Save Changes' : 'Add Session')}
+                </button>
               </div>
             </div>
           </form>
